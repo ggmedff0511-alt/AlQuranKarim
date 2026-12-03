@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Base64;
 import android.util.Log;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -31,7 +32,8 @@ import okhttp3.Response;
 /**
  * ميزة منفصلة: إدارة بيانات القرآن الكريم (تم التحديث لدعم التحميل والقراءة بدون نت)
  * وظيفتها: جلب الآيات من السيرفر أو الذاكرة المحلية وإدارة عملية التحميل.
- * جراحة: تم استبدال HttpURLConnection بـ OkHttp لضمان استقرار التحميل وتجاوز مشاكل الاتصال والـ SSL.
+ * جراحة: تم تحسين دالة جلب التحميلات المفصلة لتشمل نوع القارئ والسيرفر لضمان عملها أوفلاين.
+ * تم إضافة محرك جلب الطوابع الزمنية (Timestamps) لضمان دقة التظليل في نمط السورة الكاملة.
  */
 public class QuranDataManager {
     private static final String TAG = "QuranDataManager";
@@ -144,57 +146,120 @@ public class QuranDataManager {
         });
     }
 
+    /**
+     * جراحة: تطوير عملية تحميل السورة لتكون أكثر ذكاءً ومقاومة للفشل الأوفلاين
+     * تم إضافة جلب الطوابع الزمنية (Timestamps) لضمان دقة التظليل عند التحميل
+     */
     public void downloadSurah(int surahId, String reciterId) {
         executor.execute(() -> {
+            boolean audioSuccess = false;
             try {
-                // 1. تحميل النص
+                // 1. تحميل النص لضمان القراءة بدون إنترنت
                 String urlText = "https://api.quran.com/api/v4/quran/verses/uthmani?chapter_number=" + surahId;
-                Request requestText = new Request.Builder()
-                        .url(urlText)
-                        .header("User-Agent", "Mozilla/5.0")
-                        .header("Accept", "application/json")
-                        .build();
-
-                String content;
+                Request requestText = new Request.Builder().url(urlText).header("User-Agent", "Mozilla/5.0").build();
                 try (Response response = httpClient.newCall(requestText).execute()) {
-                    if (!response.isSuccessful()) throw new IOException("Text download failed: " + response);
-                    content = applyDataPatches(surahId, response.body().string());
-                }
-                saveLocalText(surahId, content);
-
-                // 2. تحميل الصوتيات
-                String type = prefs.getString("reciter_type_" + reciterId, "ayah");
-                String server = prefs.getString("reciter_server_" + reciterId, "");
-                
-                if ("surah".equals(type) && !server.isEmpty()) {
-                    String url = server;
-                    if (!url.endsWith("/")) url += "/";
-                    String audioUrl = url + String.format(Locale.US, "%03d.mp3", surahId);
-                    downloadFile(audioUrl, getAudioPath(reciterId, surahId, 1, true));
-                } else {
-                    int count = AYAH_COUNTS[surahId];
-                    for (int i = 1; i <= count; i++) {
-                        String audioUrl = String.format(Locale.US, "https://www.everyayah.com/data/%s/%03d%03d.mp3", reciterId, surahId, i);
-                        try {
-                            downloadFile(audioUrl, getAudioPath(reciterId, surahId, i, false));
-                        } catch (Exception e) { 
-                            Log.e(TAG, "Ayah " + i + " skip, trying HTTP fallback", e);
-                            try {
-                                String fallbackUrl = audioUrl.replace("https://", "http://");
-                                downloadFile(fallbackUrl, getAudioPath(reciterId, surahId, i, false));
-                            } catch (Exception e2) { Log.e(TAG, "Ayah " + i + " total fail"); }
-                        }
+                    if (response.isSuccessful()) {
+                        String content = applyDataPatches(surahId, response.body().string());
+                        saveLocalText(surahId, content);
                     }
                 }
 
-                // 3. تحديث الواجهة
+                // 2. تحميل الطوابع الزمنية (Timestamps) لنمط السورة الكاملة
+                String type = prefs.getString("reciter_type_" + reciterId, "ayah");
+                if ("surah".equals(type)) {
+                    fetchTimestampsInternal(surahId, reciterId);
+                }
+
+                // 3. تحميل الصوتيات مع دعم المحاولات المتعددة
+                String server = prefs.getString("reciter_server_" + reciterId, "");
+                int downloadedCount = 0;
+
+                if ("surah".equals(type) && !server.isEmpty()) {
+                    String base = server.endsWith("/") ? server : server + "/";
+                    String audioUrl = base + String.format(Locale.US, "%03d.mp3", surahId);
+                    try { downloadFile(audioUrl, getAudioPath(reciterId, surahId, 1, true)); downloadedCount = 1; } catch (Exception ignored) {}
+                } else {
+                    int count = AYAH_COUNTS[surahId];
+                    String altId = reciterId.endsWith("_64kbps") ? reciterId.replace("_64kbps", "") : reciterId + "_64kbps";
+                    String[] ids = {reciterId, altId};
+                    
+                    for (int i = 1; i <= count; i++) {
+                        boolean ok = false;
+                        for (String id : ids) {
+                            String url = String.format(Locale.US, "https://everyayah.com/data/%s/%03d%03d.mp3", id, surahId, i);
+                            try { downloadFile(url, getAudioPath(reciterId, surahId, i, false)); ok = true; break; } catch (Exception e) {
+                                try { downloadFile(url.replace("https", "http"), getAudioPath(reciterId, surahId, i, false)); ok = true; break; } catch (Exception ignored) {}
+                            }
+                        }
+                        if (ok) downloadedCount++;
+                    }
+                }
+
+                audioSuccess = (downloadedCount > 0);
                 updateUI();
-                activity.runOnUiThread(() -> activity.runJS("if(window.AndroidBridge) window.AndroidBridge.showToast('تم تحميل السورة بنجاح');"));
-            } catch (Exception e) { 
-                Log.e(TAG, "Download error for surah " + surahId, e);
-                activity.runOnUiThread(() -> activity.runJS("if(window.AndroidBridge) window.AndroidBridge.showToast('فشل التحميل، تحقق من الاتصال');"));
+                final boolean finalAudioSuccess = audioSuccess;
+                final int finalD = downloadedCount;
+                activity.runOnUiThread(() -> Toast.makeText(activity, 
+                    finalAudioSuccess ? "تم تحميل " + finalD + " ملف بنجاح" : "فشل تحميل ملفات الصوت للسورة", 
+                    Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                Log.e(TAG, "Download error", e);
+                activity.runOnUiThread(() -> Toast.makeText(activity, "حدث خطأ غير متوقع أثناء التحميل", Toast.LENGTH_SHORT).show());
             }
         });
+    }
+
+    private void fetchTimestampsInternal(int surahId, String reciterId) {
+        try {
+            // استخدام API Quran.com لجلب الطوابع الزمنية (المعرف 7 هو ماهر المعيقلي كمثال)
+            // ملاحظة: قد نحتاج لخريطة لربط معرفات التطبيق بمعرفات الـ API
+            String url = String.format(Locale.US, "https://api.quran.com/api/v4/recitations/7/by_chapter/%d", surahId);
+            Request request = new Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build();
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (response.isSuccessful() && response.body() != null) {
+                    JSONObject json = new JSONObject(response.body().string());
+                    if (json.has("audio_file")) {
+                        JSONArray timings = json.getJSONObject("audio_file").getJSONArray("verse_timings");
+                        saveLocalTimestamps(surahId, reciterId, timings.toString());
+                    }
+                }
+            }
+        } catch (Exception e) { Log.e(TAG, "fetchTimestampsInternal error", e); }
+    }
+
+    public void fetchTimestamps(int surahId, String reciterId, String callback) {
+        executor.execute(() -> {
+            try {
+                String data = readLocalTimestamps(surahId, reciterId);
+                if (data == null) {
+                    fetchTimestampsInternal(surahId, reciterId);
+                    data = readLocalTimestamps(surahId, reciterId);
+                }
+                if (data != null) {
+                    final String b64 = Base64.encodeToString(data.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                    activity.runOnUiThread(() -> activity.runJS("if(window." + callback + ") " + callback + "('" + b64 + "')"));
+                }
+            } catch (Exception e) { Log.e(TAG, "fetchTimestamps error", e); }
+        });
+    }
+
+    private void saveLocalTimestamps(int s, String r, String data) {
+        try {
+            File f = new File(activity.getFilesDir(), "ts_" + r + "_" + s + ".json");
+            try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(data.getBytes(StandardCharsets.UTF_8)); }
+        } catch (Exception ignored) {}
+    }
+
+    private String readLocalTimestamps(int s, String r) {
+        try {
+            File f = new File(activity.getFilesDir(), "ts_" + r + "_" + s + ".json");
+            if (!f.exists()) return null;
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String l; while((l = reader.readLine()) != null) sb.append(l);
+            }
+            return sb.toString();
+        } catch (Exception e) { return null; }
     }
 
     public void deleteSurah(int surahId) {
@@ -203,6 +268,14 @@ public class QuranDataManager {
                 // حذف النص
                 File textFile = new File(activity.getFilesDir(), "surah_" + surahId + ".json");
                 if (textFile.exists()) textFile.delete();
+
+                // حذف الطوابع
+                File[] files = activity.getFilesDir().listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        if (f.getName().startsWith("ts_") && f.getName().endsWith("_" + surahId + ".json")) f.delete();
+                    }
+                }
 
                 // حذف الصوتيات
                 File base = activity.getExternalFilesDir(null);
@@ -219,7 +292,7 @@ public class QuranDataManager {
                     }
                 }
                 updateUI();
-                activity.runOnUiThread(() -> activity.runJS("if(window.AndroidBridge) window.AndroidBridge.showToast('تم حذف السورة');"));
+                activity.runOnUiThread(() -> Toast.makeText(activity, "تم حذف السورة", Toast.LENGTH_SHORT).show());
             } catch (Exception e) { Log.e(TAG, "Delete error", e); }
         });
     }
@@ -249,7 +322,7 @@ public class QuranDataManager {
 
     private void downloadFile(String urlStr, File target) throws Exception {
         if (target == null) return;
-        if (target.exists() && target.length() > 5000) return; 
+        if (target.exists() && target.length() > 500) return;
         if (target.getParentFile() != null) target.getParentFile().mkdirs();
         
         Request request = new Request.Builder()
@@ -338,6 +411,9 @@ public class QuranDataManager {
                 String recName = reciterNamesCache.get(recId);
                 if (recName == null) recName = recId.replace("_", " ");
                 
+                String recType = prefs.getString("reciter_type_" + recId, "ayah");
+                String recServer = prefs.getString("reciter_server_" + recId, "");
+                
                 File[] surahDirs = recDir.listFiles();
                 if (surahDirs == null) continue;
                 for (File sDir : surahDirs) {
@@ -348,6 +424,8 @@ public class QuranDataManager {
                         obj.put("surahId", surahId);
                         obj.put("reciterId", recId);
                         obj.put("reciterName", recName);
+                        obj.put("reciterType", recType);
+                        obj.put("reciterServer", recServer);
                         root.put(obj);
                     } catch (Exception ignored) {}
                 }

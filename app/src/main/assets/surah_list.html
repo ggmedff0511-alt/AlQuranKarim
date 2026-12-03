@@ -125,7 +125,15 @@
             }
         }
 
+        /**
+         * تعليق جراحي: تحسين وظيفة التحميل لتغيير الأيقونة فوراً إلى وضع "جاري التحميل"
+         */
         function downloadSurah(id, name) {
+            const icon = document.getElementById('download-' + id);
+            if (icon) {
+                icon.innerText = 'sync';
+                icon.classList.add('rotating');
+            }
             if (window.parent && window.parent.callNative) {
                 window.parent.callNative('downloadSurah', id, 'Maher_AlMuaiqly_64kbps');
                 window.parent.callNative('showToast', 'بدء تحميل سورة ' + name);
@@ -136,6 +144,14 @@
             try {
                 const json = window.parent.decodeSafeData ? window.parent.decodeSafeData(b64) : atob(b64);
                 const downloadedIds = JSON.parse(json);
+                // أولاً: تصفير أيقونات التحميل لضمان دقة العرض عند الحذف أو التغيير
+                const allIcons = document.querySelectorAll('.download-icon');
+                allIcons.forEach(icon => {
+                    icon.classList.remove('downloaded');
+                    icon.classList.remove('rotating');
+                    icon.innerText = 'download_for_offline';
+                });
+
                 downloadedIds.forEach(id => {
                     const icon = document.getElementById('download-' + id);
                     if (icon) {

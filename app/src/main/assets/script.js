@@ -81,25 +81,19 @@ function displayVerses(verses) {
     }
     container.innerHTML = html;
     // تظليل فوري عند التحميل
-    setTimeout(function() { window.highlightAyah(window.currentId + ":" + window.currentAyah, true); }, 100);
+    setTimeout(function() {
+        if(typeof window.highlightAyah === 'function') {
+            window.highlightAyah(window.currentId + ":" + window.currentAyah, true);
+        }
+    }, 150);
 }
 
-window.highlightAyah = function(key, forceScroll) {
-    var el = document.getElementById('v-' + key);
-    if(el) {
-        // إزالة التظليل القديم بكفاءة
-        var active = document.querySelector('.verse-item.active');
-        if (active) active.classList.remove('active');
-
-        el.classList.add('active');
-        // تعديل جراحي: التأكد من تحريك الشاشة مع القارئ
-        if (window.followAudio || forceScroll) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        return true;
-    }
-    return false;
-};
+/**
+ * جراحة: تم تعطيل دالة highlightAyah و onAudioUpdate من المحرك الأساسي
+ * لمنع التعارض مع شاشة القراءة المتطورة (reading.js) التي تتولى الآن مسؤولية المتابعة.
+ */
+// window.highlightAyah = function(key, forceScroll) { ... }
+// window.onAudioUpdate = function(status, surah, ayah, repeat, reciterName) { ... }
 
 window.syncAyah = function(s, a) {
     var sInt = parseInt(s); var aInt = parseInt(a);
@@ -109,32 +103,7 @@ window.syncAyah = function(s, a) {
         window.renderSurahContents(sInt, false); return;
     }
     window.currentAyah = aInt;
-    window.highlightAyah(sInt + ":" + aInt, true);
-};
-
-/**
- * تعليق جراحي: تحسين استقبال تحديثات الصوت في المحرك الأساسي
- * لمنع مشكلة التوقف عند آيات البداية وضمان حركة الشاشة
- */
-window.onAudioUpdate = function(status, surah, ayah, repeat, reciterName) {
-    var sInt = parseInt(surah); var aInt = parseInt(ayah);
-    if (!isNaN(sInt) && sInt > 0 && !isNaN(aInt) && aInt > 0) {
-        if (!window.isFetching) {
-            // تفعيل المتابعة تلقائياً عند التشغيل لضمان حركة الشاشة مع صوت الشيخ
-            if (status && (status.includes('PLAYING') || status.includes('BUFFERING'))) {
-                window.followAudio = true;
-            }
-
-            if (sInt !== window.currentId || aInt !== window.currentAyah || !document.querySelector('.verse-item.active')) {
-                window.syncAyah(sInt, aInt);
-            }
-        }
-    }
-
-    // تحديث زر التشغيل
-    var playBtn = document.getElementById('play-pause-btn');
-    if (playBtn) {
-        var icon = playBtn.querySelector('.material-symbols-rounded');
-        if (icon) icon.innerText = (status && (status.toLowerCase().includes('playing') || status.toLowerCase().includes('buffering'))) ? 'pause' : 'play_arrow';
+    if(typeof window.highlightAyah === 'function') {
+        window.highlightAyah(sInt + ":" + aInt, true);
     }
 };
