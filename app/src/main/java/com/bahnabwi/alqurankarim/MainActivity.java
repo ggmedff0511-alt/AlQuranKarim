@@ -190,11 +190,29 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             Location loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
             if (loc == null) loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
             if (loc != null) {
-                prefs.edit().putFloat("last_lat", (float) loc.getLatitude()).putFloat("last_lng", (float) loc.getLongitude()).apply();
-                qiblaDegree = (float) calculateQibla(loc.getLatitude(), loc.getLongitude());
+                float lat = (float) loc.getLatitude();
+                float lng = (float) loc.getLongitude();
+                prefs.edit().putFloat("last_lat", lat).putFloat("last_lng", lng).apply();
+                qiblaDegree = (float) calculateQibla(lat, lng);
                 PrayerScheduler.scheduleNextPrayer(this);
+                updateCityName(lat, lng);
             }
         } catch (SecurityException ignored) {}
+    }
+
+    private void updateCityName(double lat, double lng) {
+        executorService.execute(() -> {
+            try {
+                android.location.Geocoder geocoder = new android.location.Geocoder(this, new Locale("ar"));
+                List<android.location.Address> addresses = geocoder.getFromLocation(lat, lng, 1);
+                if (addresses != null && !addresses.isEmpty()) {
+                    String city = addresses.get(0).getLocality();
+                    String country = addresses.get(0).getCountryName();
+                    String fullName = (city != null) ? city + "، " + country : country;
+                    prefs.edit().putString("last_city_name", fullName).apply();
+                }
+            } catch (Exception e) { Log.e("CityUpdate", "Error", e); }
+        });
     }
 
     private double calculateQibla(double lat, double lon) {
@@ -234,6 +252,9 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         
         @JavascriptInterface
         public boolean isBookDownloaded(String bookId) { return hadithRepository.isBookDownloaded(bookId); }
+
+        @JavascriptInterface
+        public boolean isBookDownloading(String bookId) { return hadithRepository.isBookDownloading(bookId); }
 
         @JavascriptInterface
         public int getTotalDownloadedHadiths() { return hadithRepository.getTotalDownloadedHadiths(); }
@@ -285,7 +306,6 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
                 try {
                     String hijriDate;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        // استخدام تقويم أم القرى الرسمي عبر ICU
                         android.icu.util.Calendar hijri = android.icu.util.Calendar.getInstance(
                                 android.icu.util.ULocale.forLanguageTag("ar@calendar=islamic-umalqura"));
                         hijriDate = String.format(new Locale("ar"), "%d %s %d هـ",
@@ -374,6 +394,15 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         }
 
         @JavascriptInterface
+        public void getDetailedDownloads() {
+            executorService.execute(() -> {
+                String json = quranDataManager.getAllDownloadsDetailedJson();
+                String b64 = Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                runJS("if(window.onDetailedDownloadsReceived) onDetailedDownloadsReceived('" + b64 + "')");
+            });
+        }
+
+        @JavascriptInterface
         public void getReciters(String callback) {
             executorService.execute(() -> {
                 try {
@@ -440,6 +469,11 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         @JavascriptInterface
         public void fetchTafsir(int surah, int ayah, String callback) {
             quranDataManager.fetchTafsir(surah, ayah, callback);
+        }
+
+        @JavascriptInterface
+        public void fetchTimestamps(int surah, String reciter, String callback) {
+            quranDataManager.fetchTimestamps(surah, reciter, callback);
         }
 
         @JavascriptInterface
@@ -579,14 +613,25 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         public void requestLocationUpdate() {
             runOnUiThread(() -> updateLocation());
         }
+
+        @JavascriptInterface
+        public void startQiblaUpdate() {
+            runOnUiThread(() -> {
+                if (accelerometer != null) sensorManager.registerListener(MainActivity.this, accelerometer, SensorManager.SENSOR_DELAY_UI);
+                if (magnetometer != null) sensorManager.registerListener(MainActivity.this, magnetometer, SensorManager.SENSOR_DELAY_UI);
+            });
+        }
+
+        @JavascriptInterface
+        public void stopQiblaUpdate() {
+            runOnUiThread(() -> sensorManager.unregisterListener(MainActivity.this));
+        }
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Override
     protected void onResume() {
         super.onResume();
-        if (accelerometer != null) sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
-        if (magnetometer != null) sensorManager.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_UI);
         IntentFilter filter = new IntentFilter(AudioService.UI_UPDATE_BROADCAST);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(audioReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
@@ -617,6 +662,12 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             if (SensorManager.getRotationMatrix(R, null, lastAccelerometer, lastMagnetometer)) {
                 SensorManager.getOrientation(R, orientation);
                 float azimuthInDegrees = (float) Math.toDegrees(orientation[0]);
+                
+                float lat = prefs.getFloat("last_lat", 30.0444f);
+                float lng = prefs.getFloat("last_lng", 31.2357f);
+                GeomagneticField geoField = new GeomagneticField(lat, lng, 0, System.currentTimeMillis());
+                azimuthInDegrees += geoField.getDeclination();
+
                 azimuthInDegrees = (azimuthInDegrees + 360) % 360;
                 float needleRotation = qiblaDegree - azimuthInDegrees;
                 runJS(String.format(Locale.US, "if(window.onQiblaUpdate) onQiblaUpdate(%.2f, %.2f)", azimuthInDegrees, needleRotation));

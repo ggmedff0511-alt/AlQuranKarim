@@ -16,7 +16,7 @@ import androidx.core.content.ContextCompat;
 
 /**
  * مستقبل تنبيهات الأذان المطور - المصحف الكوني
- * تعليق جراحي: تم دعم التنبيه المسبق (5 دقائق) والأذان الفعلي مع رسائل مخصصة ومعالجة أحداث النظام (إعادة التشغيل).
+ * تعليق جراحي: تم دعم التنبيه المسبق (5 دقائق) والأذان الفعلي مع رسائل مخصصة ومعالجة أحداث النظام.
  */
 public class PrayerAlarmReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "PrayerNotifications_v6";
@@ -27,7 +27,7 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
         
-        // تعليق جراحي: إعادة جدولة التنبيهات عند إعادة التشغيل أو تغيير الوقت لضمان عدم ضياعها
+        // تعليق جراحي: إعادة جدولة التنبيهات عند إعادة التشغيل أو تغيير الوقت لضمان دقة المواعيد
         if (Intent.ACTION_BOOT_COMPLETED.equals(action) || 
             Intent.ACTION_TIMEZONE_CHANGED.equals(action) || 
             "android.intent.action.TIME_SET".equals(action)) {
@@ -50,10 +50,13 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
         Log.d(TAG, "تم استقبال " + (isReminder ? "تنبيه مسبق" : "أذان") + " لصلاة " + prayerName);
 
         if (isReminder) {
-            // إظهار إشعار التذكير قبل الأذان بـ 5 دقائق
-            showNotification(context, "تذكير بالصلاة", "باقي على صلاة " + prayerName + " ٥ دقائق", true);
+            // تعليق جراحي: تعديل نص التنبيه المسبق ليظهر قبل الصلاة بـ 5 دقائق كما طلب المستخدم
+            // مثال: "اقتربت صلاة الظهر"
+            String reminderTitle = "اقتربت الصلاة";
+            String reminderMessage = "اقتربت صلاة " + prayerName + " (باقي ٥ دقائق)";
+            showNotification(context, reminderTitle, reminderMessage, true);
         } else {
-            // تشغيل صوت الأذان الحقيقي وشاشة الأذان
+            // تشغيل صوت الأذان الحقيقي وشاشة الأذان في الوقت الفعلي
             Intent serviceIntent = new Intent(context, AzanService.class);
             serviceIntent.putExtra("prayerName", prayerName);
             try {
@@ -68,7 +71,7 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
             showNotification(context, "موعد أذان " + prayerName, "حان وقت الصلاة، الله أكبر.", false);
         }
         
-        // جدولة الحدث التالي
+        // جدولة الحدث التالي (التنبيه المسبق التالي أو الأذان القادم)
         PrayerScheduler.scheduleNextPrayer(context);
     }
 
@@ -80,8 +83,7 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
             NotificationChannel channel = nm.getNotificationChannel(CHANNEL_ID);
             if (channel == null) {
                 channel = new NotificationChannel(CHANNEL_ID, "تنبيهات الصلاة", NotificationManager.IMPORTANCE_HIGH);
-                channel.enableVibration(false);
-                channel.setSound(null, null);
+                channel.enableVibration(true);
                 channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(channel);
             }
@@ -91,14 +93,15 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
         PendingIntent pi = PendingIntent.getActivity(context, 0, ni, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_clock)
+                .setSmallIcon(R.drawable.ic_clock) // أيقونة الساعة للتنبيه
                 .setContentTitle(title)
                 .setContentText(message)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(isReminder ? NotificationCompat.CATEGORY_REMINDER : NotificationCompat.CATEGORY_ALARM)
-                .setFullScreenIntent(pi, !isReminder)
-                .setAutoCancel(true);
+                .setAutoCancel(true)
+                .setContentIntent(pi);
 
+        // استخدام معرفات مختلفة لعدم استبدال تنبيه الـ 5 دقائق بالأذان الفعلي في شريط التنبيهات
         nm.notify(isReminder ? 1002 : 1001, builder.build());
     }
 }

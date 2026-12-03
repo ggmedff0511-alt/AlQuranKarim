@@ -21,13 +21,14 @@ import okhttp3.Response;
 
 /**
  * مستودع البيانات المطور - نسخة الإصلاح النهائي الشامل للمكتبة الإسلامية.
- * تم إضافة حماية كاملة ضد القيم الفارغة (Null Safety) واستكمال التراجم.
+ * جراحة: تم جعل ExecutorService ساكناً (static) لمنع تسريب الذاكرة وتراكم خيوط المعالجة عند تدوير الشاشة.
  */
 public class HadithRepository {
     private final BookDao bookDao;
     private final SectionDao sectionDao;
     private final HadithEntryDao hadithEntryDao;
-    private final ExecutorService executorService;
+    // جراحة: توحيد المحرك لضمان عدم استنزاف موارد الجهاز
+    private static final ExecutorService executorService = Executors.newFixedThreadPool(4);
     private final OkHttpClient client;
     private final Context context;
 
@@ -37,7 +38,6 @@ public class HadithRepository {
         this.bookDao = db.bookDao();
         this.sectionDao = db.sectionDao();
         this.hadithEntryDao = db.hadithEntryDao();
-        this.executorService = Executors.newFixedThreadPool(4);
         this.client = new OkHttpClient.Builder()
                 .connectTimeout(60, TimeUnit.SECONDS)
                 .readTimeout(600, TimeUnit.SECONDS)
@@ -245,10 +245,6 @@ public class HadithRepository {
         });
     }
 
-    /**
-     * تعليق جراحي: توحيد آلية جلب العناوين العربية لجميع الكتب لضمان عدم ظهور نصوص إنجليزية في الفهرس.
-     * تم إضافة معالجة خاصة للأربعين النووية وتغيير المقارنة لتكون أكثر مرونة مع المعرفات.
-     */
     private String getArabicTitle(String bookId, int s, String d) {
         if (bookId == null) return d;
         if (bookId.contains("bukhari")) return getBukhariTitle(s, d);
@@ -280,7 +276,7 @@ public class HadithRepository {
             case 45: return "كتاب في اللقطة"; case 46: return "كتاب المظالم"; case 47: return "كتاب الشركة";
             case 48: return "كتاب الرهن"; case 49: return "كتاب العتق"; case 50: return "كتاب المكاتب";
             case 51: return "كتاب الهبة"; case 52: return "كتاب الشهادات"; case 53: return "كتاب الصلح";
-            case 54: return "كتاب الشروط"; case 55: return "كتاب الوصايا"; case 56: return "كتاب الجهاد والسير";
+            case 54: return "كتاب الشفوط"; case 55: return "كتاب الوصايا"; case 56: return "كتاب الجهاد والسير";
             case 57: return "كتاب فرض الخمس"; case 58: return "كتاب الجزية والموادعة"; case 59: return "كتاب بدء الخلق";
             case 60: return "كتاب أحاديث الأنبياء"; case 61: return "كتاب المناقب"; case 62: return "كتاب فضائل أصحاب النبي ﷺ";
             case 63: return "كتاب مناقب الأنصار"; case 64: return "كتاب المغازي"; case 65: return "كتاب التفسير";

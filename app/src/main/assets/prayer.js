@@ -1,6 +1,7 @@
 /**
  * المنطق البرمجي لشاشة مواقيت الصلاة والقبلة - المصحف الكوني
  * تحديث جراحي: إصلاح جسر التواصل لضمان ظهور البيانات والمؤقت حقيقياً
+ * تعليق جراحي: تم تحديث منطق العداد التنازلي لمنع تشغيل الأذان عند وقت الشروق.
  */
 
 window.goBack = () => {
@@ -84,7 +85,8 @@ window.onPrayerTimesLoaded = (json) => {
 
         // تفعيل العداد التنازلي الحقيقي
         azanPlayedForCurrent = false;
-        startCountdown(data.countdown);
+        // تعليق جراحي: تمرير اسم الصلاة القادمة للعداد لمنع أذان الشروق
+        startCountdown(data.countdown, data.next);
 
         // تمييز الصلاة القادمة في الشبكة بصرياً
         document.querySelectorAll('.p-grid-item').forEach(el => el.classList.remove('active'));
@@ -139,7 +141,7 @@ window.onQiblaUpdate = (azimuth, needleRotation) => {
 let timerInterval;
 let azanPlayedForCurrent = false;
 
-function startCountdown(seconds) {
+function startCountdown(seconds, prayerName) {
     clearInterval(timerInterval);
     if (!seconds || seconds <= 0) {
         document.getElementById('countdown-timer').innerText = "00:00:00";
@@ -152,7 +154,8 @@ function startCountdown(seconds) {
     timerInterval = setInterval(() => {
         if (timeLeft <= 0) {
             el.innerText = "00:00:00";
-            if (!azanPlayedForCurrent && typeof callNative === 'function') {
+            // تعليق جراحي: منع تشغيل الأذان إذا كان التوقيت القادم هو الشروق
+            if (!azanPlayedForCurrent && prayerName !== "الشروق" && typeof callNative === 'function') {
                 callNative('playAzanSound');
                 azanPlayedForCurrent = true;
             }
@@ -165,6 +168,14 @@ function startCountdown(seconds) {
         const m = Math.floor((timeLeft % 3600) / 60);
         const s = timeLeft % 60;
         el.innerText = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+
+        // تغيير اللون عند اقتراب موعد الصلاة (أقل من 5 دقائق)
+        if (timeLeft < 300) {
+            el.classList.add('approaching');
+        } else {
+            el.classList.remove('approaching');
+        }
+
         timeLeft--;
     }, 1000);
 }

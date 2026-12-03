@@ -14,7 +14,7 @@ import java.util.Date;
 
 /**
  * مجدول مواقيت الصلاة المطور - المصحف الكوني
- * يدعم التنبيه قبل الأذان بـ 5 دقائق والأذان الفعلي.
+ * جراحة: تم إضافة FLAG_RECEIVER_FOREGROUND لضمان معالجة التنبيه في الخلفية بأعلى أولوية وعدم تأخيره من قبل النظام.
  */
 public class PrayerScheduler {
     private static final String TAG = "PrayerScheduler";
@@ -44,17 +44,15 @@ public class PrayerScheduler {
             Date pDate = today.timeForPrayer(p);
             if (pDate != null) {
                 long actualPrayerTime = pDate.getTime();
-                long reminderTime = actualPrayerTime - (5 * 60 * 1000); // 5 دقائق قبل الصلاة
+                long reminderTime = actualPrayerTime - (5 * 60 * 1000); 
 
-                // تعليق جراحي: التحقق أولاً من التنبيه المسبق (5 دقائق)
-                if (reminderTime > now + 2000) {
+                if (reminderTime > now + 500) {
                     targetTime = reminderTime;
                     prayerName = PrayerCalculator.getPrayerName(actualPrayerTime, lat, lng);
                     isReminder = true;
                     break;
                 } 
-                // إذا فات وقت التنبيه المسبق، نجدول الأذان الفعلي
-                else if (actualPrayerTime > now + 2000) {
+                else if (actualPrayerTime > now + 500) {
                     targetTime = actualPrayerTime;
                     prayerName = PrayerCalculator.getPrayerName(actualPrayerTime, lat, lng);
                     isReminder = false;
@@ -63,7 +61,6 @@ public class PrayerScheduler {
             }
         }
 
-        // إذا انتهت صلوات اليوم، نبحث في صلوات الغد (بدءاً بتنبيه الفجر)
         if (targetTime == 0) {
             Calendar cal = Calendar.getInstance();
             cal.add(Calendar.DAY_OF_YEAR, 1);
@@ -87,6 +84,8 @@ public class PrayerScheduler {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             Intent intent = new Intent(context, PrayerAlarmReceiver.class);
             intent.setAction(PrayerAlarmReceiver.ACTION_PRAYER_ALARM);
+            // جراحة: هذا الـ Flag هو السر في وصول تنبيه الأذان فوراً حتى لو كان الهاتف في وضع السكون
+            intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             intent.putExtra("prayerName", prayerName);
             intent.putExtra("isReminder", isReminder);
             
@@ -103,7 +102,6 @@ public class PrayerScheduler {
                     } else {
                         am.setExact(AlarmManager.RTC_WAKEUP, targetTime, pi);
                     }
-                    Log.d(TAG, "تم جدولة " + (isReminder ? "تنبيه (5د)" : "أذان") + " " + prayerName + " في " + new Date(targetTime));
                 } catch (Exception e) {
                     am.set(AlarmManager.RTC_WAKEUP, targetTime, pi);
                 }
