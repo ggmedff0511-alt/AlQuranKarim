@@ -20,12 +20,21 @@ import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
  * AudioService: نسخة الإصلاح الشامل للمزامنة والتكرار
- * تم تحسين منطق CompletionListener لضمان الانتقال القسري للآية التالية
+ * تم إضافة محرك المزامنة الدقيقة باستخدام الطوابع الزمنية (Timestamps)
+ * لضمان تتبع الآيات بدقة بكسلية في نمط السورة الكاملة.
  */
 public class AudioService extends Service implements AudioManager.OnAudioFocusChangeListener {
     private static final String TAG = "AudioService";
@@ -48,6 +57,7 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
     
     private int currentRetryLevel = 0;
+    private JSONArray currentTimestamps;
     
     private final Runnable progressRunnable = new Runnable() {
         @Override
@@ -55,7 +65,7 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
             if (mPlayer != null && mPlayer.isPlaying()) {
                 if ("surah".equals(currentReciterType)) estimateAyahFromPosition();
                 else notifyUI("PLAYING");
-                progressHandler.postDelayed(this, 500); 
+                progressHandler.postDelayed(this, 250);
             }
         }
     };
@@ -72,7 +82,6 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         loadReciterFromPrefs();
         currentSurah = prefs.getInt("last_surah", 1);
         currentAyah = prefs.getInt("last_ayah", 1);
-        // تعليق جراحي: التأكد من تحميل حالة التكرار بشكل صحيح من الإعدادات
         isRepeatEnabled = prefs.getBoolean("audio_repeat", false);
         createNotificationChannel();
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -96,7 +105,7 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
                     currentAyah = intent.getIntExtra("ayah", currentAyah);
                     if (intent.hasExtra("reciter")) {
                         currentReciter = intent.getStringExtra("reciter");
-                        currentReciterName = intent.getStringExtra("reciterName");
+                        currentReciterName = intent.hasExtra("reciterName") ? intent.getStringExtra("reciterName") : prefs.getString("q_rec_name", "ماهر المعيقلي");
                         currentReciterType = prefs.getString("reciter_type_" + currentReciter, "ayah");
                         currentReciterServer = prefs.getString("reciter_server_" + currentReciter, "");
                     }
@@ -121,7 +130,6 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
                     if (mPlayer != null && mPlayer.isPlaying()) playCurrent();
                     break;
                 case ACTION_SET_REPEAT:
-                    // تعليق جراحي: تحديث حالة التكرار في الخدمة وفي الإعدادات فوراً
                     isRepeatEnabled = intent.getBooleanExtra("enabled", isRepeatEnabled);
                     prefs.edit().putBoolean("audio_repeat", isRepeatEnabled).apply();
                     break;
@@ -141,6 +149,13 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
     private void playCurrent() {
         releasePlayers();
         notifyUI("BUFFERING");
+        
+        if ("surah".equals(currentReciterType)) {
+            loadTimestampsSync(currentSurah, currentReciter);
+        } else {
+            currentTimestamps = null;
+        }
+
         mPlayer = new MediaPlayer();
         try {
             mPlayer.setAudioAttributes(new AudioAttributes.Builder()
@@ -157,9 +172,24 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         }
     }
 
+    private void loadTimestampsSync(int surah, String reciter) {
+        new Thread(() -> {
+            File f = new File(getFilesDir(), "ts_" + reciter + "_" + surah + ".json");
+            if (f.exists()) {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                    StringBuilder sb = new StringBuilder();
+                    String l; while((l = reader.readLine()) != null) sb.append(l);
+                    currentTimestamps = new JSONArray(sb.toString());
+                } catch (Exception e) { currentTimestamps = null; }
+            } else {
+                currentTimestamps = null;
+            }
+        }).start();
+    }
+
     private String buildSmartUrl() {
         File localFile = getLocalAudioFile();
-        if (localFile != null && localFile.exists() && localFile.length() > 5000) return localFile.getAbsolutePath();
+        if (localFile != null && localFile.exists() && localFile.length() > 500) return localFile.getAbsolutePath();
 
         String fileName = "ayah".equals(currentReciterType) ? 
             String.format(Locale.US, "%03d%03d.mp3", currentSurah, currentAyah) :
@@ -197,7 +227,17 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
 
     private void setupPlayerListeners(final String currentUrl) {
         mPlayer.setOnPreparedListener(mp -> {
-            if ("surah".equals(currentReciterType) && currentAyah > 1) {
+            if ("surah".equals(currentReciterType) && currentAyah > 1 && currentTimestamps != null) {
+                try {
+                    JSONObject ts = currentTimestamps.getJSONObject(currentAyah - 1);
+                    int pos = (int) ts.getLong("timestamp_from");
+                    mp.seekTo(pos);
+                } catch (Exception e) {
+                    int count = AYAH_COUNTS[currentSurah];
+                    int pos = (int)(((float)(currentAyah-1)/count) * mp.getDuration());
+                    mp.seekTo(pos);
+                }
+            } else if ("surah".equals(currentReciterType) && currentAyah > 1) {
                 int count = AYAH_COUNTS[currentSurah];
                 int pos = (int)(((float)(currentAyah-1)/count) * mp.getDuration());
                 mp.seekTo(pos);
@@ -209,12 +249,11 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
             showNotification(true);
         });
         
-        // تعليق جراحي: حل مشكلة تكرار الآية (مثل الم) - الانتقال للآية التالية فور انتهاء الملف الصوتي
         mPlayer.setOnCompletionListener(mp -> {
             if (isRepeatEnabled) {
-                playCurrent(); // تكرار نفس الآية فقط إذا فعل المستخدم ذلك
+                playCurrent(); 
             } else {
-                switchNext(); // الانتقال التلقائي للآية التالية
+                switchNext(); 
             }
         });
         
@@ -233,13 +272,45 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         return new File(base, path);
     }
 
+    /**
+     * جراحة: تحسين منطق تقدير الآية باستخدام الطوابع الزمنية (Timestamps)
+     * لضمان بقاء تظليل الآيات دقيقاً بكسلياً مع صوت الشيخ.
+     */
     private void estimateAyahFromPosition() {
         if (mPlayer == null || mPlayer.getDuration() <= 0) return;
-        int count = AYAH_COUNTS[currentSurah];
-        int estimated = (int)(((float)mPlayer.getCurrentPosition()/mPlayer.getDuration()) * count) + 1;
-        if (estimated > count) estimated = count;
-        if (estimated != currentAyah) { currentAyah = estimated; saveLastRead(); }
-        notifyUI("PLAYING");
+        
+        int newAyah = 1;
+        long currentPos = mPlayer.getCurrentPosition();
+
+        if (currentTimestamps != null) {
+            try {
+                for (int i = 0; i < currentTimestamps.length(); i++) {
+                    JSONObject ts = currentTimestamps.getJSONObject(i);
+                    long start = ts.getLong("timestamp_from");
+                    long end = ts.getLong("timestamp_to");
+                    if (currentPos >= start && currentPos <= end) {
+                        newAyah = i + 1;
+                        break;
+                    }
+                }
+            } catch (Exception e) {
+                int count = AYAH_COUNTS[currentSurah];
+                newAyah = (int)(((float)currentPos/mPlayer.getDuration()) * count) + 1;
+            }
+        } else {
+            int count = AYAH_COUNTS[currentSurah];
+            newAyah = (int)(((float)currentPos/mPlayer.getDuration()) * count) + 1;
+        }
+
+        if (newAyah > AYAH_COUNTS[currentSurah]) newAyah = AYAH_COUNTS[currentSurah];
+
+        if (newAyah != currentAyah) { 
+            currentAyah = newAyah; 
+            saveLastRead();
+            notifyUI("PLAYING");
+        } else {
+            notifyUI("PLAYING");
+        }
     }
 
     private void switchNext() {
@@ -257,7 +328,6 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
             stopSelf(); 
             return; 
         }
-        // تعليق جراحي: تصفير المحاولات لضمان عمل الآية التالية بسرعة وحل مشكلة التوقف
         currentRetryLevel = 0;
         saveLastRead();
         playCurrent();

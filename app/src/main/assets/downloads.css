@@ -1,5 +1,6 @@
 /**
  * downloads.css - تنسيقات شاشة التحميلات - المصحف الكوني
+ * تعديل جراحي: إضافة حركات التحريك وتنسيقات العناصر الداخلية لضمان مظهر احترافي
  */
 
 body {
@@ -10,51 +11,117 @@ body {
     direction: rtl;
 }
 
-.downloads-container { padding: 20px; }
+.downloads-container { padding: 20px 20px 100px; }
 
 .download-item {
     background: rgba(13, 29, 47, 0.6);
     border: 1px solid rgba(217, 178, 76, 0.1);
     border-radius: 18px;
-    padding: 15px;
+    padding: 15px 20px;
     margin-bottom: 12px;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+    transition: transform 0.2s;
 }
 
-.empty-state {
-    text-align: center;
-    padding: 100px 20px;
-    opacity: 0.5;
-}
+.download-item:active { transform: scale(0.98); }
 
-.btn-idx-head {
-    background: none;
-    border: none;
-    color: #E8C172;
+.dl-info {
+    flex: 1;
     cursor: pointer;
+    text-align: right;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
 }
 
-.index-header {
-    padding: 20px;
+.dl-title {
+    font-weight: 800;
+    font-size: 1.15rem;
+    color: #FFF;
+}
+
+.dl-meta {
+    font-size: 0.85rem;
+    color: #E8C172;
+    opacity: 0.9;
+    font-weight: 600;
+}
+
+.dl-actions {
     display: flex;
     align-items: center;
     gap: 15px;
 }
 
+.delete-btn {
+    color: #ff5252;
+    cursor: pointer;
+    padding: 10px;
+    font-size: 24px !important;
+}
+
+.check-icon {
+    color: #4CAF50;
+    font-size: 28px !important;
+    font-variation-settings: 'FILL' 1;
+}
+
+.rotating {
+    animation: rotate 2s linear infinite;
+    display: inline-block;
+}
+
+@keyframes rotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.empty-state {
+    text-align: center;
+    padding: 120px 20px;
+    opacity: 0.7;
+}
+
+.btn-idx-head {
+    background: rgba(232, 193, 114, 0.05);
+    border: none;
+    color: #E8C172;
+    width: 40px; height: 40px;
+    border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+}
+
+.index-header {
+    padding: 40px 20px 15px;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    background: #020611;
+    position: sticky; top: 0; z-index: 100;
+}
+
 .index-main-title {
     margin: 0;
-    font-size: 1.4rem;
-    color: #E8C172;
+    font-size: 1.6rem;
+    color: #FFFFFF;
+    font-weight: 900;
+    flex: 1;
 }
 
 .btn-empty-action {
-    color: #E8C172;
-    background: none;
-    border: 1px solid;
-    padding: 8px 20px;
-    border-radius: 10px;
-    margin-top: 10px;
+    background: linear-gradient(135deg, #E8C172, #B88E2F);
+    border: none;
+    padding: 12px 30px;
+    border-radius: 15px;
+    color: #02050A;
+    font-weight: bold;
+    margin-top: 25px;
     cursor: pointer;
+    font-family: 'Tajawal';
+    font-size: 1rem;
+    box-shadow: 0 4px 15px rgba(232, 193, 114, 0.3);
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.bahnabwi.alqurankarim"
         minSdk = 24
         targetSdk = 36
-        versionCode = 17
-        versionName = "17.0"
+        versionCode = 26
+        versionName = "26.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
