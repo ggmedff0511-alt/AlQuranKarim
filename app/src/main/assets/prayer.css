@@ -78,18 +78,24 @@ html, body.prayer-body {
     margin-bottom: 20px;
     box-shadow: 0 10px 30px rgba(0,0,0,0.5);
     margin-top: 10px;
+    overflow: hidden; /* ضمان عدم خروج المحتوى عن حدود الكارت */
 }
 
 .p-hero-prefix { font-size: 1.1rem; color: var(--p-text-muted); margin-bottom: 8px; }
 
+/*
+   تعليق جراحي: تم تصغير حجم الخط من 4.2rem إلى 3.2rem (أو استخدام وحدة vw)
+   لحل مشكلة خروج أرقام العداد عن حدود الكارت في الشاشات الصغيرة.
+*/
 .p-countdown-val {
-    font-size: 4.2rem;
+    font-size: 3.2rem;
     font-weight: 900;
     color: var(--p-gold);
     font-family: sans-serif;
-    letter-spacing: 2px;
-    line-height: 1;
+    letter-spacing: 1px;
+    line-height: 1.2;
     transition: all 0.5s ease;
+    white-space: nowrap;
 }
 
 .p-countdown-val.approaching {

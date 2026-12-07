@@ -9,12 +9,14 @@ import android.os.Build;
 import android.util.Log;
 import com.batoulapps.adhan.Prayer;
 import com.batoulapps.adhan.PrayerTimes;
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.Locale;
 
 /**
  * مجدول مواقيت الصلاة المطور - المصحف الكوني
- * جراحة: تم إضافة FLAG_RECEIVER_FOREGROUND لضمان معالجة التنبيه في الخلفية بأعلى أولوية وعدم تأخيره من قبل النظام.
+ * تم التحديث جراحياً لضمان الاستيقاظ من وضع الخمول وتقليل العمليات في الخلفية لضمان استقرار الأذان
  */
 public class PrayerScheduler {
     private static final String TAG = "PrayerScheduler";
@@ -22,99 +24,114 @@ public class PrayerScheduler {
 
     public static void scheduleNextPrayer(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        boolean enabled = prefs.getBoolean("azan_notify", true);
         
-        if (!enabled) {
+        if (!safeGetBoolean(prefs, "azan_notify", true)) {
+            Log.d(TAG, "تنبيه الأذان معطل من الإعدادات");
             cancelAllAlarms(context);
             return;
         }
 
         float lat = prefs.getFloat("last_lat", 30.0444f);
         float lng = prefs.getFloat("last_lng", 31.2357f);
-
-        long targetTime = 0;
-        String prayerName = "";
-        boolean isReminder = false;
         long now = System.currentTimeMillis();
-        
-        PrayerTimes today = PrayerCalculator.getTimes(lat, lng);
-        Prayer[] prayers = {Prayer.FAJR, Prayer.DHUHR, Prayer.ASR, Prayer.MAGHRIB, Prayer.ISHA};
-        
-        for (Prayer p : prayers) {
-            Date pDate = today.timeForPrayer(p);
-            if (pDate != null) {
-                long actualPrayerTime = pDate.getTime();
-                long reminderTime = actualPrayerTime - (5 * 60 * 1000); 
 
-                if (reminderTime > now + 500) {
-                    targetTime = reminderTime;
-                    prayerName = PrayerCalculator.getPrayerName(actualPrayerTime, lat, lng);
-                    isReminder = true;
-                    break;
-                } 
-                else if (actualPrayerTime > now + 500) {
-                    targetTime = actualPrayerTime;
-                    prayerName = PrayerCalculator.getPrayerName(actualPrayerTime, lat, lng);
-                    isReminder = false;
-                    break;
-                }
-            }
-        }
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
 
-        if (targetTime == 0) {
+        // جراحة: تم تقليل مرات استدعاء الإلغاء الشامل وتحسينه لضمان عدم تعليق التطبيق في الخلفية
+        boolean azkarNotify = safeGetBoolean(prefs, "azkar_notify", true);
+        
+        for (int i = 0; i < 7; i++) {
             Calendar cal = Calendar.getInstance();
-            cal.add(Calendar.DAY_OF_YEAR, 1);
-            PrayerTimes tomorrow = PrayerCalculator.getTimes(lat, lng, cal.getTime());
-            Date fajrTomorrow = tomorrow.timeForPrayer(Prayer.FAJR);
-            if (fajrTomorrow != null) {
-                long actualFajr = fajrTomorrow.getTime();
-                long reminderFajr = actualFajr - (5 * 60 * 1000);
-                if (reminderFajr > now) {
-                    targetTime = reminderFajr;
-                    isReminder = true;
-                } else {
-                    targetTime = actualFajr;
-                    isReminder = false;
-                }
-                prayerName = "الفجر";
-            }
-        }
-
-        if (targetTime > 0) {
-            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-            Intent intent = new Intent(context, PrayerAlarmReceiver.class);
-            intent.setAction(PrayerAlarmReceiver.ACTION_PRAYER_ALARM);
-            // جراحة: هذا الـ Flag هو السر في وصول تنبيه الأذان فوراً حتى لو كان الهاتف في وضع السكون
-            intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-            intent.putExtra("prayerName", prayerName);
-            intent.putExtra("isReminder", isReminder);
+            cal.add(Calendar.DAY_OF_YEAR, i);
+            PrayerTimes times = PrayerCalculator.getTimes(lat, lng, cal.getTime());
             
-            PendingIntent pi = PendingIntent.getBroadcast(context, 1002, intent, 
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Prayer[] prayers = {Prayer.FAJR, Prayer.DHUHR, Prayer.ASR, Prayer.MAGHRIB, Prayer.ISHA};
+            for (Prayer p : prayers) {
+                Date pDate = times.timeForPrayer(p);
+                if (pDate == null) continue;
+                
+                long triggerTime = pDate.getTime();
+                if (triggerTime > now + 1000) {
+                    setAlarm(context, am, triggerTime, p, false, lat, lng, i);
+                }
+                
+                if (p == Prayer.FAJR && azkarNotify) {
+                    long sabahTime = triggerTime + (15 * 60 * 1000);
+                    if (sabahTime > now + 1000) setAzkarAlarm(context, am, sabahTime, "sabah", i);
+                }
 
-            if (am != null) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        AlarmManager.AlarmClockInfo alarmInfo = new AlarmManager.AlarmClockInfo(targetTime, pi);
-                        am.setAlarmClock(alarmInfo, pi);
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetTime, pi);
-                    } else {
-                        am.setExact(AlarmManager.RTC_WAKEUP, targetTime, pi);
-                    }
-                } catch (Exception e) {
-                    am.set(AlarmManager.RTC_WAKEUP, targetTime, pi);
+                if (p == Prayer.ASR && azkarNotify) {
+                    long masaaTime = triggerTime + (15 * 60 * 1000);
+                    if (masaaTime > now + 1000) setAzkarAlarm(context, am, masaaTime, "masaa", i);
                 }
             }
         }
     }
 
-    public static void cancelAllAlarms(Context context) {
-        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+    private static boolean safeGetBoolean(SharedPreferences prefs, String key, boolean defValue) {
+        try { return prefs.getBoolean(key, defValue); }
+        catch (Exception e) { return Boolean.parseBoolean(prefs.getString(key, String.valueOf(defValue))); }
+    }
+
+    private static void setAzkarAlarm(Context context, AlarmManager am, long time, String type, int dayOffset) {
         Intent intent = new Intent(context, PrayerAlarmReceiver.class);
         intent.setAction(PrayerAlarmReceiver.ACTION_PRAYER_ALARM);
-        PendingIntent pi = PendingIntent.getBroadcast(context, 1002, intent, 
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        if (am != null) am.cancel(pi);
+        intent.setPackage(context.getPackageName());
+        intent.putExtra("isAzkar", true);
+        intent.putExtra("azkarType", type);
+        
+        int rc = (dayOffset * 100) + (type.equals("sabah") ? 80 : 81) + 9000;
+        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent pi = PendingIntent.getBroadcast(context, rc, intent, flags);
+        
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pi);
+        else am.setExact(AlarmManager.RTC_WAKEUP, time, pi);
+    }
+
+    private static void setAlarm(Context context, AlarmManager am, long time, Prayer prayer, boolean isRem, float lat, float lng, int dayOffset) {
+        Intent intent = new Intent(context, PrayerAlarmReceiver.class);
+        intent.setAction(PrayerAlarmReceiver.ACTION_PRAYER_ALARM);
+        intent.setPackage(context.getPackageName());
+        intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+        
+        intent.putExtra("prayerName", PrayerCalculator.getPrayerName(time, lat, lng));
+        intent.putExtra("isReminder", isRem);
+
+        int rc = (dayOffset * 100) + (isRem ? 50 : 0) + prayer.ordinal() + 9000;
+        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent pi = PendingIntent.getBroadcast(context, rc, intent, flags);
+        
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Intent infoIntent = new Intent(context, MainActivity.class);
+            PendingIntent infoPi = PendingIntent.getActivity(context, rc + 1000, infoIntent, flags);
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(time, infoPi), pi);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pi);
+        } else {
+            am.setExact(AlarmManager.RTC_WAKEUP, time, pi);
+        }
+    }
+
+    public static void cancelAllAlarms(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        // جراحة: تم تحسين حلقة الإلغاء لتقليل عدد العمليات غير الضرورية
+        for (int d = 0; d < 8; d++) {
+            for (int p = 0; p < 6; p++) {
+                cancelSingle(context, am, (d * 100) + p + 9000);
+                cancelSingle(context, am, (d * 100) + 50 + p + 9000);
+            }
+            cancelSingle(context, am, (d * 100) + 80 + 9000);
+            cancelSingle(context, am, (d * 100) + 81 + 9000);
+        }
+    }
+
+    private static void cancelSingle(Context context, AlarmManager am, int rc) {
+        Intent intent = new Intent(context, PrayerAlarmReceiver.class);
+        intent.setAction(PrayerAlarmReceiver.ACTION_PRAYER_ALARM);
+        intent.setPackage(context.getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(context, rc, intent, PendingIntent.FLAG_NO_CREATE | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0));
+        if (pi != null) { am.cancel(pi); pi.cancel(); }
     }
 }

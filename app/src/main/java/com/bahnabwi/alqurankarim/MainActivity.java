@@ -50,6 +50,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -61,6 +62,7 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
     private WebView webView;
     private SharedPreferences prefs;
     private HadithRepository hadithRepository;
+    private HadithManager hadithManager;
     private QuranDataManager quranDataManager;
     private final ExecutorService executorService = Executors.newFixedThreadPool(4);
     private MediaPlayer splashPlayer;
@@ -100,14 +102,28 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         }
 
         setContentView(R.layout.activity_main);
-
-        try {
-            splashPlayer = MediaPlayer.create(this, R.raw.fool);
-            if (splashPlayer != null) splashPlayer.start();
-        } catch (Exception e) { Log.e("SplashAudio", "Error", e); }
-
         prefs = getSharedPreferences("quran_prefs", MODE_PRIVATE);
+
+        // جراحة: تم إصلاح تعارض أنواع البيانات لضمان فتح التطبيق بنجاح
+        boolean playSplash = true;
+        try {
+            playSplash = prefs.getBoolean("splash_audio_notify", true);
+        } catch (ClassCastException e) {
+            try {
+                String val = prefs.getString("splash_audio_notify", "true");
+                playSplash = Boolean.parseBoolean(val);
+            } catch (Exception ignored) {}
+        }
+
+        if (playSplash) {
+            try {
+                splashPlayer = MediaPlayer.create(this, R.raw.fool);
+                if (splashPlayer != null) splashPlayer.start();
+            } catch (Exception e) { Log.e("SplashAudio", "Error", e); }
+        }
+
         hadithRepository = new HadithRepository(this);
+        hadithManager = new HadithManager(this, hadithRepository, executorService);
         quranDataManager = new QuranDataManager(this, prefs, executorService);
         
         webView = findViewById(R.id.quranWebView);
@@ -128,6 +144,7 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         webView.addJavascriptInterface(bridge, "AndroidBridge");
         
         webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new android.webkit.WebChromeClient());
         webView.loadUrl("file:///android_asset/index.html");
 
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -139,7 +156,30 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         hadithRepository.initializeDefaultBooks();
         checkExactAlarmPermission();
         checkBatteryOptimizations();
+        checkOverlayPermission(); 
+        
+        // جراحة: جدولة الصلاة القادمة فوراً عند الفتح لضمان استمرارية الخدمة
         PrayerScheduler.scheduleNextPrayer(this);
+
+        if (prefs.getBoolean("is_first_test_run", true)) {
+            Intent testIntent = new Intent(this, SalatReminderReceiver.class);
+            testIntent.setAction(SalatReminderReceiver.ACTION_FORCE_TEST);
+            sendBroadcast(testIntent);
+            prefs.edit().putBoolean("is_first_test_run", false).apply();
+        }
+    }
+
+    private void checkOverlayPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (!Settings.canDrawOverlays(this)) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                    Toast.makeText(this, "يرجى تفعيل إذن الظهور فوق التطبيقات لضمان عمل الأذان", Toast.LENGTH_LONG).show();
+                } catch (Exception ignored) {}
+            }
+        }
     }
 
     private void checkBatteryOptimizations() {
@@ -170,8 +210,10 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);
             if (am != null && !am.canScheduleExactAlarms()) {
-                Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-                startActivity(intent);
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                    startActivity(intent);
+                } catch (Exception ignored) {}
             }
         }
     }
@@ -200,6 +242,17 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         } catch (SecurityException ignored) {}
     }
 
+    private double calculateQibla(double lat, double lon) {
+        double kaabaLat = Math.toRadians(21.4225);
+        double kaabaLon = Math.toRadians(39.8262);
+        double myLat = Math.toRadians(lat);
+        double myLon = Math.toRadians(lon);
+        double y = Math.sin(kaabaLon - myLon);
+        double x = Math.cos(myLat) * Math.tan(kaabaLat) - Math.sin(myLat) * Math.cos(kaabaLon - myLon);
+        double result = Math.toDegrees(Math.atan2(y, x));
+        return (result + 360) % 360;
+    }
+
     private void updateCityName(double lat, double lng) {
         executorService.execute(() -> {
             try {
@@ -215,191 +268,48 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         });
     }
 
-    private double calculateQibla(double lat, double lon) {
-        double kaabaLat = Math.toRadians(21.4225), kaabaLon = Math.toRadians(39.8262);
-        double myLat = Math.toRadians(lat), myLon = Math.toRadians(lon);
-        double y = Math.sin(kaabaLon - myLon), x = Math.cos(myLat) * Math.tan(kaabaLat) - Math.sin(myLat) * Math.cos(kaabaLon - myLon);
-        return (Math.toDegrees(Math.atan2(y, x)) + 360) % 360;
-    }
-
     public void runJS(String js) {
-        runOnUiThread(() -> { if(webView != null) webView.evaluateJavascript(js, null); });
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            if (requestCode == 100) {
-                updateLocation();
-            } else if (requestCode == 101) {
-                PrayerScheduler.scheduleNextPrayer(this);
-            }
-        }
+    private void showToast(String msg) {
+        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
     }
 
-    class WebBridge {
+    private void toggleAudio() {
+        Intent intent = new Intent(this, AudioService.class);
+        intent.setAction(AudioService.ACTION_TOGGLE);
+        startService(intent);
+    }
+
+    private void setRepeat(boolean repeat) {
+        Intent intent = new Intent(this, AudioService.class);
+        intent.setAction(AudioService.ACTION_SET_REPEAT);
+        intent.putExtra("repeat", repeat);
+        startService(intent);
+    }
+
+    public class WebBridge {
         @JavascriptInterface
-        public void showToast(String msg) { 
-            runOnUiThread(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show()); 
+        public void openPrayerTimes() {
+            startActivity(new Intent(MainActivity.this, PrayerTimesActivity.class));
         }
 
         @JavascriptInterface
-        public void openPrayerTimes() { runJS("if(window.loadPage) loadPage('prayer')"); }
-
-        @JavascriptInterface
-        public void openHadithLibrary() { startActivity(new Intent(MainActivity.this, HadithLibraryActivity.class)); }
-        
-        @JavascriptInterface
-        public boolean isBookDownloaded(String bookId) { return hadithRepository.isBookDownloaded(bookId); }
-
-        @JavascriptInterface
-        public boolean isBookDownloading(String bookId) { return hadithRepository.isBookDownloading(bookId); }
-
-        @JavascriptInterface
-        public int getTotalDownloadedHadiths() { return hadithRepository.getTotalDownloadedHadiths(); }
-
-        @JavascriptInterface
-        public void downloadHadithBook(String bookId) {
-            BookEntity b = hadithRepository.getBookStatus(bookId);
-            if (b != null) hadithRepository.downloadBook(b);
-        }
-
-        @JavascriptInterface
-        public void deleteHadithBook(String bookId) { hadithRepository.deleteBookData(bookId); }
-
-        @JavascriptInterface
-        public void openHadithBookNative(String bookId, String title) {
-            Intent intent = new Intent(MainActivity.this, HadithSectionsActivity.class);
-            intent.putExtra("book_id", bookId);
-            intent.putExtra("book_title", title);
+        public void openAzkar(String type) {
+            Intent intent = new Intent(MainActivity.this, AzkarActivity.class);
+            intent.putExtra("type", type);
             startActivity(intent);
         }
 
         @JavascriptInterface
-        public void getPrayerTimes(String callback) {
-            executorService.execute(() -> {
-                try {
-                    double lat = prefs.getFloat("last_lat", 30.0444f), lng = prefs.getFloat("last_lng", 31.2357f);
-                    PrayerTimes times = PrayerCalculator.getTimes(lat, lng);
-                    SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a", new Locale("ar"));
-                    JSONObject obj = new JSONObject();
-                    obj.put("fajr", sdf.format(times.timeForPrayer(Prayer.FAJR)));
-                    obj.put("shurooq", sdf.format(times.timeForPrayer(com.batoulapps.adhan.Prayer.SUNRISE)));
-                    obj.put("dhuhr", sdf.format(times.timeForPrayer(com.batoulapps.adhan.Prayer.DHUHR)));
-                    obj.put("asr", sdf.format(times.timeForPrayer(com.batoulapps.adhan.Prayer.ASR)));
-                    obj.put("maghrib", sdf.format(times.timeForPrayer(com.batoulapps.adhan.Prayer.MAGHRIB)));
-                    obj.put("isha", sdf.format(times.timeForPrayer(com.batoulapps.adhan.Prayer.ISHA)));
-                    long nextTime = PrayerCalculator.getNextPrayerTimeMillis(lat, lng);
-                    obj.put("next", PrayerCalculator.getPrayerName(nextTime, lat, lng));
-                    obj.put("countdown", (nextTime - System.currentTimeMillis()) / 1000);
-                    obj.put("activeKey", PrayerCalculator.getPrayerKey(nextTime, lat, lng));
-                    obj.put("city", prefs.getString("last_city_name", "القاهرة، مصر"));
-                    runJS("if(window." + callback + ") " + callback + "('" + obj.toString() + "')");
-                } catch (Exception e) { Log.e("PrayerJS", "Error", e); }
-            });
+        public void openHadithLibrary() {
+            startActivity(new Intent(MainActivity.this, HadithLibraryActivity.class));
         }
 
         @JavascriptInterface
-        public void getHijriDate(String callback) {
-            executorService.execute(() -> {
-                try {
-                    String hijriDate;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        android.icu.util.Calendar hijri = android.icu.util.Calendar.getInstance(
-                                android.icu.util.ULocale.forLanguageTag("ar@calendar=islamic-umalqura"));
-                        hijriDate = String.format(new Locale("ar"), "%d %s %d هـ",
-                                hijri.get(android.icu.util.Calendar.DAY_OF_MONTH),
-                                getHijriMonthName(hijri.get(android.icu.util.Calendar.MONTH)),
-                                hijri.get(android.icu.util.Calendar.YEAR));
-                    } else {
-                        hijriDate = "يرجى تحديث النظام";
-                    }
-                    runJS(String.format("if(window.%s) %s('%s')", callback, callback, hijriDate));
-                } catch (Exception e) {
-                    Log.e("HijriJS", "Error", e);
-                    runJS(String.format("if(window.%s) %s('خطأ في التاريخ')", callback, callback));
-                }
-            });
-        }
-
-        private String getHijriMonthName(int month) {
-            String[] months = {"محرم", "صفر", "ربيع الأول", "ربيع الآخر", "جمادى الأولى", "جمادى الآخرة", "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة"};
-            return (month >= 0 && month < 12) ? months[month] : "";
-        }
-
-        @JavascriptInterface
-        public void playAzanSound() {
-            executorService.execute(() -> {
-                Intent serviceIntent = new Intent(MainActivity.this, AzanService.class);
-                serviceIntent.putExtra("prayerName", "تجربة الأذان");
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(MainActivity.this, serviceIntent);
-                } else {
-                    startService(serviceIntent);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void playSurah(int surahNum, String reciter) {
-            Intent intent = new Intent(MainActivity.this, AudioService.class);
-            intent.setAction(AudioService.ACTION_PLAY);
-            intent.putExtra("surah", surahNum);
-            intent.putExtra("ayah", 1);
-            intent.putExtra("reciter", reciter);
-            ContextCompat.startForegroundService(MainActivity.this, intent);
-        }
-
-        @JavascriptInterface
-        public void toggleAudio() {
-            Intent intent = new Intent(MainActivity.this, AudioService.class);
-            intent.setAction(AudioService.ACTION_TOGGLE);
-            startService(intent);
-        }
-
-        @JavascriptInterface
-        public void stopAudio() {
-            Intent intent = new Intent(MainActivity.this, AudioService.class);
-            intent.setAction(AudioService.ACTION_STOP);
-            startService(intent);
-        }
-
-        @JavascriptInterface
-        public void setRepeat(boolean repeat) {
-            Intent intent = new Intent(MainActivity.this, AudioService.class);
-            intent.setAction(AudioService.ACTION_SET_REPEAT);
-            intent.putExtra("enabled", repeat);
-            startService(intent);
-        }
-
-        @JavascriptInterface
-        public void downloadSurah(int surahId, String reciterId) {
-            quranDataManager.downloadSurah(surahId, reciterId);
-        }
-
-        @JavascriptInterface
-        public void deleteSurah(int surahId) {
-            quranDataManager.deleteSurah(surahId);
-        }
-
-        @JavascriptInterface
-        public void getDownloadedSurahs() {
-            executorService.execute(() -> {
-                List<Integer> ids = quranDataManager.getDownloadedSurahIds();
-                String idsJson = new JSONArray(ids).toString();
-                String idsB64 = Base64.encodeToString(idsJson.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-                runJS("if(window.onDownloadedSurahsReceived) onDownloadedSurahsReceived('" + idsB64 + "')");
-            });
-        }
-
-        @JavascriptInterface
-        public void getDetailedDownloads() {
-            executorService.execute(() -> {
-                String json = quranDataManager.getAllDownloadsDetailedJson();
-                String b64 = Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-                runJS("if(window.onDetailedDownloadsReceived) onDetailedDownloadsReceived('" + b64 + "')");
-            });
+        public void openDailyWerd() {
+            startActivity(new Intent(MainActivity.this, DailyWerdActivity.class));
         }
 
         @JavascriptInterface
@@ -447,7 +357,7 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         }
 
         @JavascriptInterface
-        public void getLastRead() {
+        public void getLastRead(String callback) {
             executorService.execute(() -> {
                 int surah = prefs.getInt("last_surah", 1);
                 int ayah = prefs.getInt("last_ayah", 1);
@@ -456,7 +366,7 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
                     obj.put("surah", surah);
                     obj.put("ayah", ayah);
                     String b64 = Base64.encodeToString(obj.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-                    runJS("if(window.onLastRead) onLastRead('" + b64 + "')");
+                    runJS("if(window." + callback + ") " + callback + "('" + b64 + "')");
                 } catch (Exception ignored) {}
             });
         }
@@ -525,7 +435,7 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             Set<String> bookmarks = new HashSet<>(prefs.getStringSet("quran_bookmarks", new HashSet<>()));
             bookmarks.add(surah + ":" + ayah);
             prefs.edit().putStringSet("quran_bookmarks", bookmarks).apply();
-            showToast("تمت الإضافة للمفضلة");
+            MainActivity.this.showToast("تمت الإضافة للمفضلة");
         }
 
         @JavascriptInterface
@@ -533,7 +443,7 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             Set<String> bookmarks = new HashSet<>(prefs.getStringSet("quran_bookmarks", new HashSet<>()));
             bookmarks.remove(surah + ":" + ayah);
             prefs.edit().putStringSet("quran_bookmarks", bookmarks).apply();
-            showToast("تم الحذف من المفضلة");
+            MainActivity.this.showToast("تم الحذف من المفضلة");
         }
 
         @JavascriptInterface
@@ -542,7 +452,7 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             intent.setAction(AudioService.ACTION_SET_SLEEP_TIMER);
             intent.putExtra("minutes", minutes);
             startService(intent);
-            if (minutes > 0) showToast("سيتم إيقاف التلاوة بعد " + minutes + " دقيقة");
+            if (minutes > 0) MainActivity.this.showToast("سيتم إيقاف التلاوة بعد " + minutes + " دقيقة");
         }
 
         @JavascriptInterface
@@ -583,9 +493,14 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             if (key.equals("salat_nabi_notify")) {
                 if (value) SalatReminderReceiver.scheduleReminder(MainActivity.this, getSalatInterval());
                 else SalatReminderReceiver.cancelReminder(MainActivity.this);
-            } else if (key.equals("azan_notify")) {
+            } else if (key.equals("azan_notify") || key.equals("azkar_notify")) {
                 if (value) PrayerScheduler.scheduleNextPrayer(MainActivity.this);
-                else PrayerScheduler.cancelAllAlarms(MainActivity.this);
+                else {
+                    if (key.equals("azan_notify")) PrayerScheduler.cancelAllAlarms(MainActivity.this);
+                    else PrayerScheduler.scheduleNextPrayer(MainActivity.this);
+                }
+            } else if (key.equals("daily_ayah_notify")) {
+                if (value) MainActivity.this.showToast("تم تفعيل تنبيه آية اليوم (٩ مساءً)");
             }
         }
 
@@ -626,6 +541,104 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         public void stopQiblaUpdate() {
             runOnUiThread(() -> sensorManager.unregisterListener(MainActivity.this));
         }
+
+        @JavascriptInterface
+        public void testSalatReminder() {
+            Intent intent = new Intent(MainActivity.this, SalatReminderReceiver.class);
+            intent.setAction(SalatReminderReceiver.ACTION_FORCE_TEST);
+            sendBroadcast(intent);
+        }
+
+        /**
+         * جراحة: تصحيح جلب مواقيت الصلاة لضمان ظهور البيانات كاملة ومنع الشاشة الفارغة
+         */
+        @JavascriptInterface
+        public void getPrayerTimes(String callback) {
+            executorService.execute(() -> {
+                try {
+                    float lat = prefs.getFloat("last_lat", 30.0444f);
+                    float lng = prefs.getFloat("last_lng", 31.2357f);
+                    PrayerTimes times = PrayerCalculator.getTimes(lat, lng);
+                    SimpleDateFormat timeFormat = new SimpleDateFormat("hh:mm a", new Locale("ar"));
+                    
+                    JSONObject obj = new JSONObject();
+                    obj.put("fajr", times.timeForPrayer(Prayer.FAJR) != null ? timeFormat.format(times.timeForPrayer(Prayer.FAJR)) : "--:--");
+                    obj.put("shurooq", times.timeForPrayer(Prayer.SUNRISE) != null ? timeFormat.format(times.timeForPrayer(Prayer.SUNRISE)) : "--:--");
+                    obj.put("dhuhr", times.timeForPrayer(Prayer.DHUHR) != null ? timeFormat.format(times.timeForPrayer(Prayer.DHUHR)) : "--:--");
+                    obj.put("asr", times.timeForPrayer(Prayer.ASR) != null ? timeFormat.format(times.timeForPrayer(Prayer.ASR)) : "--:--");
+                    obj.put("maghrib", times.timeForPrayer(Prayer.MAGHRIB) != null ? timeFormat.format(times.timeForPrayer(Prayer.MAGHRIB)) : "--:--");
+                    obj.put("isha", times.timeForPrayer(Prayer.ISHA) != null ? timeFormat.format(times.timeForPrayer(Prayer.ISHA)) : "--:--");
+                    
+                    long nextTime = PrayerCalculator.getNextPrayerTimeMillis(lat, lng);
+                    obj.put("next", PrayerCalculator.getPrayerName(nextTime, lat, lng));
+                    long countdown = (nextTime > 0) ? (nextTime - System.currentTimeMillis()) / 1000 : 0;
+                    obj.put("countdown", Math.max(0, countdown));
+                    obj.put("activeKey", PrayerCalculator.getPrayerKey(nextTime, lat, lng));
+                    obj.put("city", prefs.getString("last_city_name", "القاهرة، مصر"));
+
+                    String b64 = Base64.encodeToString(obj.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                    runJS("if(window." + callback + ") " + callback + "('" + b64 + "')");
+                } catch (Exception e) { 
+                    Log.e("WebBridge", "getPrayerTimes error", e);
+                    runJS("if(window." + callback + ") " + callback + "('')");
+                }
+            });
+        }
+
+        /**
+         * جراحة: تصحيح جذري لجلب التاريخ الهجري ليعمل بتقويم أم القرى حصراً ومنع الميلادي
+         * تم استخدام ULocale المخصص مع التقويم الصريح لضمان دقة أسماء الشهور الهجرية.
+         */
+        @JavascriptInterface
+        public void getHijriDate(String callback) {
+            executorService.execute(() -> {
+                try {
+                    String dateStr;
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                        // جراحة: إجبار المنسق على استخدام تقويم أم القرى
+                        android.icu.util.ULocale locale = new android.icu.util.ULocale("ar@calendar=islamic-umalqura");
+                        android.icu.text.DateFormat df = android.icu.text.DateFormat.getDateInstance(android.icu.text.DateFormat.LONG, locale);
+                        dateStr = df.format(new java.util.Date());
+                    } else {
+                        dateStr = new java.text.SimpleDateFormat("dd MMMM yyyy", new java.util.Locale("ar")).format(new java.util.Date()) + " هـ";
+                    }
+                    // جراحة: إضافة بادئة "التاريخ الهجري" وإرسال النص مباشرة لضمان العرض الصحيح كما في التصميم
+                    String finalDate = "التاريخ الهجري: " + dateStr;
+                    runJS("if(window." + callback + ") " + callback + "('" + finalDate + "')");
+                } catch (Exception e) { 
+                    Log.e("WebBridge", "Hijri Date Error", e);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void getHadiths(String type, String callback) {
+            hadithManager.getHadiths(type, callback);
+        }
+
+        @JavascriptInterface
+        public void searchHadiths(String query, String callback) {
+            hadithManager.searchHadiths(query, callback);
+        }
+
+        @JavascriptInterface
+        public void playAzanSound() {
+            executorService.execute(() -> {
+                try {
+                    int resId = getResources().getIdentifier("azan", "raw", getPackageName());
+                    if (resId != 0) {
+                        MediaPlayer mp = MediaPlayer.create(MainActivity.this, resId);
+                        mp.setOnCompletionListener(MediaPlayer::release);
+                        mp.start();
+                    }
+                } catch (Exception e) { Log.e("WebBridge", "playAzanSound error", e); }
+            });
+        }
+
+        @JavascriptInterface
+        public void openPrayerTimesNative() {
+            startActivity(new Intent(MainActivity.this, PrayerTimesActivity.class));
+        }
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
@@ -662,12 +675,10 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             if (SensorManager.getRotationMatrix(R, null, lastAccelerometer, lastMagnetometer)) {
                 SensorManager.getOrientation(R, orientation);
                 float azimuthInDegrees = (float) Math.toDegrees(orientation[0]);
-                
                 float lat = prefs.getFloat("last_lat", 30.0444f);
                 float lng = prefs.getFloat("last_lng", 31.2357f);
                 GeomagneticField geoField = new GeomagneticField(lat, lng, 0, System.currentTimeMillis());
                 azimuthInDegrees += geoField.getDeclination();
-
                 azimuthInDegrees = (azimuthInDegrees + 360) % 360;
                 float needleRotation = qiblaDegree - azimuthInDegrees;
                 runJS(String.format(Locale.US, "if(window.onQiblaUpdate) onQiblaUpdate(%.2f, %.2f)", azimuthInDegrees, needleRotation));

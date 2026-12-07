@@ -1,6 +1,5 @@
 /*
-   المصحف الكوني - التنسيقات الأساسية الموحدة
-   تحديث: دعم الشاشات الكاملة (Edge-to-Edge) وتحسين الاستجابة للهواتف
+   المصحف الكوني - التنسيقات الأساسية الموحدة (نسخة الأوفلاين 100%)
 */
 
 @font-face {
@@ -13,6 +12,7 @@
 
 @font-face {
     font-family: 'AmiriQuran';
+    /* ربط مباشر بموارد التطبيق لضمان السرعة والدقة */
     src: url('file:///android_res/font/amiri_regular.ttf');
     font-display: swap;
 }
@@ -22,7 +22,6 @@
     --gold-main: #D9B24C;
     --card-bg: #0A1628;
     --border: #1E2D45;
-    /* مسافات الأمان للشاشات الحديثة */
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --safe-left: env(safe-area-inset-left, 0px);
@@ -40,13 +39,11 @@ html, body {
 
 body {
     color: #FFFFFF;
-    font-family: 'Tajawal', sans-serif;
+    /* جراحة: استخدام خطوط النظام المتوفرة أوفلاين كبديل لـ Tajawal لضمان ثبات التصميم */
+    font-family: 'Tajawal', 'Roboto', 'sans-serif-medium', sans-serif;
     direction: rtl;
-    /* دعم الحواف */
     padding-top: var(--safe-top);
     padding-bottom: var(--safe-bottom);
-    padding-left: var(--safe-left);
-    padding-right: var(--safe-right);
 }
 
 .material-symbols-rounded {
@@ -62,14 +59,8 @@ body {
     -webkit-font-feature-settings: 'liga' 1 !important;
     font-feature-settings: 'liga' 1 !important;
     font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24 !important;
-    text-transform: none !important;
-    font-variant: normal !important;
-    color: inherit !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    text-indent: 0 !important;
-    -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
 }
 
 [dir="rtl"] .mirrored-rtl { transform: scaleX(-1); }
@@ -84,15 +75,7 @@ body {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* تعليق جراحي: ميزة دوران أيقونة التحميل لضمان تفاعل بصري حي أثناء معالجة البيانات */
 .animated-rotate {
     animation: spin 1.2s linear infinite;
     display: inline-block;
-}
-
-/* تحسينات الاستجابة للهواتف الصغيرة */
-@media screen and (max-width: 360px) {
-    :root {
-        font-size: 14px;
-    }
 }

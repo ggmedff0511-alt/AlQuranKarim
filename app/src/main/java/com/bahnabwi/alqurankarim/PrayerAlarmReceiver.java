@@ -7,101 +7,122 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.media.AudioAttributes;
-import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
-import androidx.core.content.ContextCompat;
 
 /**
- * مستقبل تنبيهات الأذان المطور - المصحف الكوني
- * تعليق جراحي: تم دعم التنبيه المسبق (5 دقائق) والأذان الفعلي مع رسائل مخصصة ومعالجة أحداث النظام.
+ * مستقبل تنبيهات الأذان والأذكار المطور - المصحف الكوني
+ * تم التعديل جراحياً: تم إزالة ACQUIRE_CAUSES_WAKEUP من الـ WakeLock الجزئي لتجنب أخطاء النظام،
+ * حيث أن نشاط AzanActivity هو المسؤول عن إيقاظ الشاشة برمجياً.
  */
 public class PrayerAlarmReceiver extends BroadcastReceiver {
-    public static final String CHANNEL_ID = "PrayerNotifications_v6";
+    public static final String CHANNEL_ID = "PrayerNotifications_v7";
     public static final String ACTION_PRAYER_ALARM = "com.bahnabwi.alqurankarim.ACTION_PRAYER_ALARM";
     private static final String TAG = "PrayerAlarmReceiver";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
+        Log.d(TAG, "تم استقبال حدث: " + (action != null ? action : "بدون عنوان"));
         
-        // تعليق جراحي: إعادة جدولة التنبيهات عند إعادة التشغيل أو تغيير الوقت لضمان دقة المواعيد
-        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || 
-            Intent.ACTION_TIMEZONE_CHANGED.equals(action) || 
-            "android.intent.action.TIME_SET".equals(action)) {
-            
-            Log.d(TAG, "إعادة جدولة المواقيت بسبب حدث نظام: " + action);
-            PrayerScheduler.scheduleNextPrayer(context);
-            return;
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        PowerManager.WakeLock wakeLock = null;
+        if (pm != null) {
+            // جراحة: استخدام PARTIAL_WAKE_LOCK فقط لضمان عمل المعالج، الشاشة يتم التعامل معها في النشاط
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AlQuranKarim:AlarmWakeLock");
+            wakeLock.acquire(30000L); 
         }
 
-        if (!ACTION_PRAYER_ALARM.equals(action)) return;
+        try {
+            if (Intent.ACTION_BOOT_COMPLETED.equals(action) || 
+                Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) ||
+                Intent.ACTION_TIMEZONE_CHANGED.equals(action) || 
+                Intent.ACTION_TIME_CHANGED.equals(action)) {
+                
+                PrayerScheduler.scheduleNextPrayer(context);
+                return;
+            }
 
-        SharedPreferences prefs = context.getSharedPreferences("quran_prefs", Context.MODE_PRIVATE);
-        // التحقق من تفعيل التنبيهات في الإعدادات
-        if (!prefs.getBoolean("azan_notify", true)) return;
+            if (!ACTION_PRAYER_ALARM.equals(action)) return;
 
-        String prayerName = intent.getStringExtra("prayerName");
-        boolean isReminder = intent.getBooleanExtra("isReminder", false);
-        if (prayerName == null) prayerName = "الصلاة";
+            if (intent.getBooleanExtra("isAzkar", false)) {
+                String type = intent.getStringExtra("azkarType");
+                showAzkarNotification(context, type);
+                PrayerScheduler.scheduleNextPrayer(context);
+                return;
+            }
 
-        Log.d(TAG, "تم استقبال " + (isReminder ? "تنبيه مسبق" : "أذان") + " لصلاة " + prayerName);
+            SharedPreferences prefs = context.getSharedPreferences("quran_prefs", Context.MODE_PRIVATE);
+            if (!prefs.getBoolean("azan_notify", true)) return;
 
-        if (isReminder) {
-            // تعليق جراحي: تعديل نص التنبيه المسبق ليظهر قبل الصلاة بـ 5 دقائق كما طلب المستخدم
-            // مثال: "اقتربت صلاة الظهر"
-            String reminderTitle = "اقتربت الصلاة";
-            String reminderMessage = "اقتربت صلاة " + prayerName + " (باقي ٥ دقائق)";
-            showNotification(context, reminderTitle, reminderMessage, true);
-        } else {
-            // تشغيل صوت الأذان الحقيقي وشاشة الأذان في الوقت الفعلي
-            Intent serviceIntent = new Intent(context, AzanService.class);
-            serviceIntent.putExtra("prayerName", prayerName);
-            try {
+            String prayerName = intent.getStringExtra("prayerName");
+            boolean isReminder = intent.getBooleanExtra("isReminder", false);
+            if (prayerName == null) prayerName = "الصلاة";
+
+            if (isReminder) {
+                showNotification(context, "اقتربت الصلاة", "باقي ٥ دقائق على أذان " + prayerName, true);
+            } else {
+                Intent serviceIntent = new Intent(context, AzanService.class);
+                serviceIntent.setPackage(context.getPackageName()); // جراحة: تحديد الحزمة لضمان بدء الخدمة الصحيحة
+                serviceIntent.putExtra("prayerName", prayerName);
+                serviceIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(context, serviceIntent);
+                    context.startForegroundService(serviceIntent);
                 } else {
                     context.startService(serviceIntent);
                 }
-            } catch (Exception e) {
-                Log.e(TAG, "خطأ في بدء خدمة الأذان: " + e.getMessage());
+                
+                showNotification(context, "موعد أذان " + prayerName, "حان وقت الصلاة، الله أكبر.", false);
             }
-            showNotification(context, "موعد أذان " + prayerName, "حان وقت الصلاة، الله أكبر.", false);
+            
+            PrayerScheduler.scheduleNextPrayer(context);
+
+        } catch (Exception e) {
+            Log.e(TAG, "خطأ في معالجة التنبيه: " + e.getMessage());
+            try { PrayerScheduler.scheduleNextPrayer(context); } catch (Exception ignored) {}
+        } finally {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         }
-        
-        // جدولة الحدث التالي (التنبيه المسبق التالي أو الأذان القادم)
-        PrayerScheduler.scheduleNextPrayer(context);
+    }
+
+    private void showAzkarNotification(Context context, String type) {
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        createNotificationChannel(nm);
+        String title = type.equals("sabah") ? "أذكار الصباح" : "أذكار المساء";
+        String msg = type.equals("sabah") ? "أصبحنا وأصبح الملك لله.. حان وقت أذكار الصباح" : "أمسينا وأمسى الملك لله.. حان وقت أذكار المساء";
+        Intent ni = new Intent(context, AzkarActivity.class);
+        ni.putExtra("type", type);
+        PendingIntent pi = PendingIntent.getActivity(context, type.equals("sabah") ? 1003 : 1004, ni, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_azkar).setContentTitle(title).setContentText(msg)
+                .setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(pi);
+        nm.notify(type.equals("sabah") ? 1003 : 1004, builder.build());
     }
 
     private void showNotification(Context context, String title, String message, boolean isReminder) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+        createNotificationChannel(nm);
+        Intent ni = new Intent(context, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(context, isReminder ? 1002 : 1001, ni, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_clock).setContentTitle(title).setContentText(message)
+                .setPriority(NotificationCompat.PRIORITY_MAX).setAutoCancel(true).setContentIntent(pi);
+        nm.notify(isReminder ? 1002 : 1001, builder.build());
+    }
 
+    private void createNotificationChannel(NotificationManager nm) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = nm.getNotificationChannel(CHANNEL_ID);
             if (channel == null) {
-                channel = new NotificationChannel(CHANNEL_ID, "تنبيهات الصلاة", NotificationManager.IMPORTANCE_HIGH);
-                channel.enableVibration(true);
+                channel = new NotificationChannel(CHANNEL_ID, "تنبيهات الصلاة الحقيقية", NotificationManager.IMPORTANCE_HIGH);
                 channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(channel);
             }
         }
-
-        Intent ni = new Intent(context, MainActivity.class);
-        PendingIntent pi = PendingIntent.getActivity(context, 0, ni, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_clock) // أيقونة الساعة للتنبيه
-                .setContentTitle(title)
-                .setContentText(message)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(isReminder ? NotificationCompat.CATEGORY_REMINDER : NotificationCompat.CATEGORY_ALARM)
-                .setAutoCancel(true)
-                .setContentIntent(pi);
-
-        // استخدام معرفات مختلفة لعدم استبدال تنبيه الـ 5 دقائق بالأذان الفعلي في شريط التنبيهات
-        nm.notify(isReminder ? 1002 : 1001, builder.build());
     }
 }

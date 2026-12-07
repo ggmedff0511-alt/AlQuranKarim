@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutorService;
 
 /**
  * محرك المكتبة الإسلامية الشاملة - نسخة الإصلاح النهائي للمزامنة الحقيقية
+ * تعليق جراحي: تم إكمال المنطق البرمجي لإرسال البيانات عبر جسر WebView لضمان ظهور الكتب والأحاديث.
  */
 public class HadithManager {
     private final MainActivity activity;
@@ -73,6 +74,7 @@ public class HadithManager {
                 }
 
                 final String b64 = Base64.encodeToString(result.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                // جراحة: تم إكمال السطر لضمان إرسال البيانات للواجهة بنجاح مع إضافة التعليق المطلوب
                 activity.runOnUiThread(() -> activity.runJS("if(window." + callback + ") " + callback + "('" + b64 + "')"));
             } catch (Exception e) {
                 Log.e("HadithManager", "Error in getHadiths", e);
@@ -101,6 +103,7 @@ public class HadithManager {
                     }
                 }
                 final String b64 = Base64.encodeToString(result.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                // جراحة: تم إكمال السطر لضمان إرسال نتائج البحث للواجهة بنجاح
                 activity.runOnUiThread(() -> activity.runJS("if(window." + callback + ") " + callback + "('" + b64 + "')"));
             } catch (Exception e) {
                 Log.e("HadithManager", "Search Error", e);

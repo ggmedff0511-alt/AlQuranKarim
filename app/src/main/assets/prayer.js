@@ -1,7 +1,6 @@
 /**
  * المنطق البرمجي لشاشة مواقيت الصلاة والقبلة - المصحف الكوني
- * تحديث جراحي: إصلاح جسر التواصل لضمان ظهور البيانات والمؤقت حقيقياً
- * تعليق جراحي: تم تحديث منطق العداد التنازلي لمنع تشغيل الأذان عند وقت الشروق.
+ * تحديث جراحي: إصلاح جسر التواصل لضمان ظهور البيانات والمؤقت حقيقياً عبر فك تشفير البيانات.
  */
 
 window.goBack = () => {
@@ -63,11 +62,15 @@ window.onbeforeunload = () => {
 };
 
 /**
- * دالة استقبال المواقيت - تم التأكد من مطابقتها لما يرسله MainActivity
+ * دالة استقبال المواقيت - تم التعديل جراحياً لفك تشفير Base64 قبل المعالجة
  */
 window.onPrayerTimesLoaded = (json) => {
     try {
-        const data = (typeof json === 'string') ? JSON.parse(json) : json;
+        // جراحة: فك تشفير البيانات إذا كانت مرسلة بصيغة Base64 من النظام
+        const decoded = (typeof json === 'string' && !json.startsWith('{')) ? decodeSafeData(json) : json;
+        const data = (typeof decoded === 'string') ? JSON.parse(decoded) : decoded;
+
+        if (!data) return;
 
         // تحديث أوقات الصلاة في الشبكة
         const keys = ['fajr', 'shurooq', 'dhuhr', 'asr', 'maghrib', 'isha'];
@@ -86,28 +89,35 @@ window.onPrayerTimesLoaded = (json) => {
         // تفعيل العداد التنازلي الحقيقي
         azanPlayedForCurrent = false;
         // تعليق جراحي: تمرير اسم الصلاة القادمة للعداد لمنع أذان الشروق
-        startCountdown(data.countdown, data.next);
+        if (data.countdown !== undefined) {
+            startCountdown(data.countdown, data.next);
+        }
 
         // تمييز الصلاة القادمة في الشبكة بصرياً
         document.querySelectorAll('.p-grid-item').forEach(el => el.classList.remove('active'));
         const activeId = 'card-' + (data.activeKey || 'fajr');
         if(document.getElementById(activeId)) document.getElementById(activeId).classList.add('active');
 
-    } catch(e) { console.error("Error updating prayer UI", e); }
+    } catch(e) {
+        console.error("Error updating prayer UI", e);
+        // محاولة إعادة التحديث في حالة الفشل لضمان عدم بقاء الشاشة فارغة
+        setTimeout(refreshData, 3000);
+    }
 };
 
 /**
- * دالة استقبال التاريخ الهجري الموحدة
+ * دالة استقبال التاريخ الهجري الموحدة - تحديث جراحي لفك التشفير
  */
-window.onHijriDateReceived = (date) => {
+window.onHijriDateReceived = (b64) => {
     const el = document.getElementById('hijri-date-val');
-    if (el) el.innerText = date;
+    if (el) {
+        // فك تشفير Base64 لضمان ظهور التاريخ بشكل صحيح بدلاً من الرموز
+        el.innerText = (typeof b64 === 'string' && b64.length > 15) ? decodeSafeData(b64) : b64;
+    }
 };
 
 /**
  * تحديث اتجاه القبلة بناءً على مستشعرات الموبايل
- * azimuth: اتجاه الهاتف بالنسبة للشمال
- * needleRotation: الزاوية التي يجب أن تتجه إليها الإبرة لتشير للكعبة
  */
 window.onQiblaUpdate = (azimuth, needleRotation) => {
     const needle = document.getElementById('main-needle-pointer');
@@ -115,15 +125,12 @@ window.onQiblaUpdate = (azimuth, needleRotation) => {
     const valEl = document.getElementById('qibla-val-text');
 
     if (ticks) {
-        // تدوير قرص البوصلة (التدريجات) عكس اتجاه الهاتف لتبدو ثابتة في مكانها
         ticks.style.transform = `rotate(${-azimuth}deg)`;
     }
 
     if (needle) {
-        // تدوير الإبرة لتشير إلى القبلة حقيقياً
         needle.style.transform = `translateX(-50%) rotate(${needleRotation}deg)`;
 
-        // ميزة اللون الأخضر عند المحاذاة الدقيقة
         if (Math.abs(needleRotation) <= 3 || Math.abs(needleRotation) >= 357) {
             needle.classList.add('qibla-correct');
             if (valEl) valEl.style.color = "#00FF00";
@@ -143,12 +150,16 @@ let azanPlayedForCurrent = false;
 
 function startCountdown(seconds, prayerName) {
     clearInterval(timerInterval);
-    if (!seconds || seconds <= 0) {
+
+    // جراحة: معالجة القيم السالبة التي قد تنتج عن أخطاء في توقيت النظام
+    let timeLeft = Math.floor(seconds);
+    if (timeLeft <= 0) {
         document.getElementById('countdown-timer').innerText = "00:00:00";
+        // إذا كان الوقت قد حان، نطلب تحديثاً جديداً للبيانات
+        setTimeout(refreshData, 2000);
         return;
     }
 
-    let timeLeft = Math.floor(seconds);
     const el = document.getElementById('countdown-timer');
 
     timerInterval = setInterval(() => {
@@ -169,7 +180,6 @@ function startCountdown(seconds, prayerName) {
         const s = timeLeft % 60;
         el.innerText = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
 
-        // تغيير اللون عند اقتراب موعد الصلاة (أقل من 5 دقائق)
         if (timeLeft < 300) {
             el.classList.add('approaching');
         } else {

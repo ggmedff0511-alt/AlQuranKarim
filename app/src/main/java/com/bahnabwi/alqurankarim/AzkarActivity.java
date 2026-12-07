@@ -46,7 +46,6 @@ public class AzkarActivity extends AppCompatActivity {
         rvAzkar = findViewById(R.id.rvAzkar);
         rvAzkar.setLayoutManager(new LinearLayoutManager(this));
 
-        // تهيئة لوحة التحكم العلوية
         layoutMorning = findViewById(R.id.layoutMorning);
         layoutEvening = findViewById(R.id.layoutEvening);
         layoutSleep = findViewById(R.id.layoutSleep);
@@ -62,14 +61,12 @@ public class AzkarActivity extends AppCompatActivity {
 
         findViewById(R.id.btnBackAzkar).setOnClickListener(v -> finish());
 
-        // التصنيفات السفلية
         findViewById(R.id.btnSabah).setOnClickListener(v -> loadAzkarWithType(AzkarType.MORNING));
         findViewById(R.id.btnMasaa).setOnClickListener(v -> loadAzkarWithType(AzkarType.EVENING));
         findViewById(R.id.btnSleep).setOnClickListener(v -> loadAzkarWithType(AzkarType.SLEEP));
         findViewById(R.id.btnWake).setOnClickListener(v -> loadAzkar(AzkarData.getWakeUpAzkar(), getString(R.string.azkar_wake_up), AzkarType.NONE));
         findViewById(R.id.btnPray).setOnClickListener(v -> loadAzkar(AzkarData.getPrayerAzkar(), getString(R.string.azkar_prayer), AzkarType.NONE));
 
-        // جعل الشعارات العلوية قابلة للضغط
         layoutMorning.setOnClickListener(v -> loadAzkarWithType(AzkarType.MORNING));
         layoutEvening.setOnClickListener(v -> loadAzkarWithType(AzkarType.EVENING));
         layoutSleep.setOnClickListener(v -> loadAzkarWithType(AzkarType.SLEEP));
@@ -78,23 +75,31 @@ public class AzkarActivity extends AppCompatActivity {
 
         btnQuickStart.setOnClickListener(v -> loadAzkarWithType(recommendedType));
 
-        // التحميل الافتراضي بناءً على التوصية
-        loadRecommendedDefault();
+        // جراحة: التعامل مع نوع الأذكار القادم من التنبيه
+        if (getIntent() != null && getIntent().hasExtra("type")) {
+            String type = getIntent().getStringExtra("type");
+            if ("sabah".equals(type)) {
+                loadAzkarWithType(AzkarType.MORNING);
+            } else if ("masaa".equals(type)) {
+                loadAzkarWithType(AzkarType.EVENING);
+            } else {
+                loadRecommendedDefault();
+            }
+        } else {
+            loadRecommendedDefault();
+        }
     }
 
     private void updateHubUI() {
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String today = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
 
-        // تحديث حالة "تمت القراءة"
         updateStateText(tvMorningState, "morning", today);
         updateStateText(tvEveningState, "evening", today);
         updateStateText(tvSleepState, "sleep", today);
 
-        // إعادة تعيين التصميم للجميع
         resetHubDesign();
 
-        // تمييز التوصية حسب الوقت مع أنيميشن
         if (hour >= 4 && hour < 12) {
             recommendedType = AzkarType.MORNING;
             highlightLayout(layoutMorning, ivMorningLogo);
@@ -106,7 +111,6 @@ public class AzkarActivity extends AppCompatActivity {
             highlightLayout(layoutSleep, ivSleepLogo);
         }
 
-        // تحديث نص زر البدء السريع
         if (isReadToday(getPrefsKey(recommendedType), today)) {
             btnQuickStart.setText("أعد قراءة أذكار الوقت الحالي");
             btnQuickStart.setAlpha(0.8f);
@@ -119,7 +123,7 @@ public class AzkarActivity extends AppCompatActivity {
     private void updateStateText(TextView tv, String type, String today) {
         if (isReadToday("last_read_" + type, today)) {
             tv.setText(R.string.azkar_read);
-            tv.setTextColor(0xFF4CAF50); // أخضر
+            tv.setTextColor(0xFF4CAF50);
         } else {
             tv.setText(R.string.azkar_unread);
             tv.setTextColor(0x88FFFFFF);
@@ -144,9 +148,8 @@ public class AzkarActivity extends AppCompatActivity {
 
     private void highlightLayout(LinearLayout layout, ImageView logo) {
         layout.setAlpha(1.0f);
-        logo.setBackgroundResource(R.drawable.bg_tab_selected); // خلفية مضيئة
+        logo.setBackgroundResource(R.drawable.bg_tab_selected);
         
-        // أنيميشن النبض
         pulseAnimator = ObjectAnimator.ofFloat(layout, "scaleX", 1.05f, 1.15f);
         pulseAnimator.setDuration(1200);
         pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
@@ -178,7 +181,6 @@ public class AzkarActivity extends AppCompatActivity {
         adapter = new AzkarAdapter(list);
         rvAzkar.setAdapter(adapter);
 
-        // عند فتح الأذكار الأساسية، نعتبرها "تمت القراءة" لهذا اليوم
         if (type != AzkarType.NONE) {
             String today = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
             prefs.edit().putString(getPrefsKey(type), today).apply();
