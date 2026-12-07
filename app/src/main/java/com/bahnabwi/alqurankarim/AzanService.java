@@ -21,13 +21,15 @@ import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
 /**
- * خدمة تشغيل الأذان الحقيقية - المصحف الكوني
- * تعليق جراحي: تم تحسين معالجة AudioFocus لإيقاف الأذان عند ورود مكالمة (UX أفضل).
- * تم استخدام AssetFileDescriptor مع إعدادات STREAM_ALARM لضمان خروج الصوت حتى في وضع الصامت.
+ * خدمة تشغيل الأذان الحقيقية المطورة - المصحف الكوني
+ * تم التحديث لضمان:
+ * 1. رفع صوت الأذان لأقصى درجة (Stream Alarm).
+ * 2. العمل في الخلفية حتى مع قيود أندرويد 14.
+ * 3. المزامنة مع شاشة الأذان الكاملة.
  */
 public class AzanService extends Service implements AudioManager.OnAudioFocusChangeListener {
     private static final String TAG = "AzanService";
-    private static final String CHANNEL_ID = "AzanServiceChannel_v10"; 
+    private static final String CHANNEL_ID = "AzanServiceChannel_v11"; 
     private MediaPlayer mediaPlayer;
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
@@ -40,7 +42,7 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AlQuranKarim:AzanWakeLock");
-            if (!wakeLock.isHeld()) wakeLock.acquire(10 * 60 * 1000L);
+            if (!wakeLock.isHeld()) wakeLock.acquire(15 * 60 * 1000L); // 15 دقيقة كحد أقصى
         }
     }
 
@@ -55,6 +57,17 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
         String prayerName = intent.getStringExtra("prayerName");
         createNotificationChannel();
         startAzanForeground(prayerName != null ? prayerName : "الصلاة");
+        
+        // محاولة فتح شاشة الأذان فوراً
+        try {
+            Intent activityIntent = new Intent(this, AzanActivity.class);
+            activityIntent.putExtra("prayerName", prayerName);
+            activityIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(activityIntent);
+        } catch (Exception e) {
+            Log.e(TAG, "فشل فتح النشاط من الخلفية: " + e.getMessage());
+        }
+
         requestAudioFocusAndPlay();
 
         return START_NOT_STICKY;
@@ -63,7 +76,6 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
     private void startAzanForeground(String prayerName) {
         Intent activityIntent = new Intent(this, AzanActivity.class);
         activityIntent.putExtra("prayerName", prayerName);
-        activityIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent fullScreenPI = PendingIntent.getActivity(this, 1003, activityIntent, 
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
@@ -91,28 +103,29 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
     }
 
     private void requestAudioFocusAndPlay() {
+        // جراحة: رفع مستوى صوت المنبه للأقصى لضمان سماع الأذان
+        try {
+            if (audioManager != null) {
+                int maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0);
+            }
+        } catch (Exception ignored) {}
+
         AudioAttributes aa = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build();
 
-        int result;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(aa)
                     .setOnAudioFocusChangeListener(this)
                     .build();
-            result = audioManager.requestAudioFocus(focusRequest);
+            audioManager.requestAudioFocus(focusRequest);
         } else {
-            result = audioManager.requestAudioFocus(this, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN);
+            audioManager.requestAudioFocus(this, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN);
         }
-
-        if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            playAzan(aa);
-        } else {
-            // في حالة الأذان، نشغل الصوت حتى لو لم نحصل على التركيز فوراً
-            playAzan(aa);
-        }
+        playAzan(aa);
     }
 
     private void playAzan(AudioAttributes aa) {
@@ -121,7 +134,7 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
             mediaPlayer = new MediaPlayer();
             mediaPlayer.setAudioAttributes(aa);
             
-            // تعليق جراحي: استخدام AssetFileDescriptor هو المسار الأكثر استقراراً في الخلفية
+            // التأكد من استخدام الملف الصحيح azan.mp3
             AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.azan);
             if (afd != null) {
                 mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
@@ -131,10 +144,9 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
                 mediaPlayer.setOnPreparedListener(MediaPlayer::start);
                 mediaPlayer.setOnCompletionListener(mp -> stopSelf());
                 mediaPlayer.prepareAsync();
-                Log.d(TAG, "Azan sound started successfully");
             }
         } catch (Exception e) {
-            Log.e(TAG, "Error playing azan: " + e.getMessage());
+            Log.e(TAG, "خطأ في تشغيل صوت الأذان: " + e.getMessage());
             stopSelf();
         }
     }
@@ -156,9 +168,10 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel serviceChannel = new NotificationChannel(
-                    CHANNEL_ID, "تنبيهات الأذان الكبرى", NotificationManager.IMPORTANCE_HIGH
+                    CHANNEL_ID, "خدمة الأذان الصوتية", NotificationManager.IMPORTANCE_HIGH
             );
             serviceChannel.setSound(null, null); 
+            serviceChannel.setBypassDnd(true);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) manager.createNotificationChannel(serviceChannel);
         }
@@ -166,8 +179,7 @@ public class AzanService extends Service implements AudioManager.OnAudioFocusCha
 
     @Override
     public void onAudioFocusChange(int focusChange) {
-        // تعليق جراحي: إيقاف الأذان فوراً عند فقدان التركيز (مثل مكالمة واردة)
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
             stopAzan();
             stopSelf();
         }

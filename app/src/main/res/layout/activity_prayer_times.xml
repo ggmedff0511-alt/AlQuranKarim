@@ -46,6 +46,43 @@
                 android:layout_height="48dp" />
         </LinearLayout>
 
+        <!-- جراحة: كرت تحذير للمستخدم في حال تعطل إعدادات الأذان -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardAzanWarning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_margin="16dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="#FFEBEE"
+            app:cardCornerRadius="8dp"
+            app:strokeColor="#FFCDD2"
+            app:strokeWidth="1dp"
+            app:layout_constraintTop_toBottomOf="@+id/headerPrayer">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:padding="12dp">
+
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center_vertical"
+                    android:src="@android:drawable/stat_sys_warning"
+                    app:tint="#D32F2F" />
+
+                <TextView
+                    android:id="@+id/tvAzanWarningMessage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="تنبيه: الأذان قد لا يعمل بشكل صحيح. يرجى تفعيل إذن الإشعارات والظهور فوق التطبيقات."
+                    android:textColor="#D32F2F"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- تعليق جراحي: إضافة موقت العد التنازلي للصلاة القادمة -->
         <LinearLayout
             android:id="@+id/layoutNextPrayer"
@@ -55,7 +92,7 @@
             android:background="@drawable/bg_gradient_gold"
             android:orientation="vertical"
             android:padding="16dp"
-            app:layout_constraintTop_toBottomOf="@+id/headerPrayer">
+            app:layout_constraintTop_toBottomOf="@+id/cardAzanWarning">
 
             <TextView
                 android:id="@+id/tvNextPrayerName"

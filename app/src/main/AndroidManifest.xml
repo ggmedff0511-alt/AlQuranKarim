@@ -15,8 +15,8 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <!-- جراحة: إضافة صلاحية طلب استثناء التطبيق من تحسين البطارية لضمان عمل الأذان دائماً -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="true"
@@ -44,39 +44,13 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".DailyWerdActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
+        <activity android:name=".DailyWerdActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AzkarActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".PrayerTimesActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".HadithLibraryActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".HadithSectionsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".HadithDisplayActivity" android:exported="false" android:screenOrientation="portrait" />
 
-        <activity
-            android:name=".AzkarActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
-        <activity
-            android:name=".PrayerTimesActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
-        <!-- تعليق جراحي: تسجيل شاشات المكتبة الإسلامية الثلاث -->
-        <activity
-            android:name=".HadithLibraryActivity"
-            android:exported="false"
-            android:screenOrientation="portrait"
-            android:label="@string/islamic_library" />
-
-        <activity
-            android:name=".HadithSectionsActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
-        <activity
-            android:name=".HadithDisplayActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
-        <!-- تعليق جراحي: تسجيل شاشة الأذان وتخصيصها للظهور فوق القفل -->
         <activity
             android:name=".AzanActivity"
             android:exported="false"
@@ -85,11 +59,6 @@
             android:screenOrientation="portrait"
             android:launchMode="singleInstance"
             android:theme="@style/Theme.AlQuranKarim" />
-
-        <activity
-            android:name=".PrivacyPolicyActivity"
-            android:exported="false"
-            android:label="سياسة الخصوصية" />
 
         <service
             android:name=".AudioService"
@@ -103,27 +72,24 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- تعليق جراحي: تعديل exported إلى true لضمان استقبال حدث BOOT_COMPLETED لإعادة جدولة الأذان -->
+        <!-- جراحة: إضافة android:directBootAware="true" لضمان عمل الأذان بعد ريستارت الهاتف مباشرة -->
         <receiver
             android:name=".PrayerAlarmReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="true"
+            android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="com.bahnabwi.alqurankarim.ACTION_PRAYER_ALARM" />
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".SalatReminderReceiver"
-            android:enabled="true"
-            android:exported="true">
+        <receiver android:name=".SalatReminderReceiver" android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="com.bahnabwi.alqurankarim.ACTION_SALAT_REMINDER" />
             </intent-filter>
         </receiver>
@@ -133,11 +99,8 @@
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
 
     </application>
-
 </manifest>
