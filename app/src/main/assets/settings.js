@@ -1,6 +1,6 @@
 /**
  * settings.js - المنطق البرمجي لشاشة الإعدادات المطور
- * تم التحديث جراحياً ليتطابق مع التصميم المطلوب ويقوم بحفظ الإعدادات فعلياً في النظام
+ * تم التحديث جراحياً لإضافة خيار تنبيهات أذكار الصباح والمساء
  */
 
 window.onload = function() {
@@ -20,17 +20,18 @@ window.renderSettings = function() {
             group: "التنبيهات والذكر",
             items: [
                 { id: "azan_notify", title: "تنبيهات الأذان", desc: "صوت الأذان عند دخول الوقت", icon: "notifications" },
+                { id: "azkar_notify", title: "تنبيهات الأذكار", desc: "تذكير بأذكار الصباح والمساء", icon: "auto_stories" },
                 { id: "daily_ayah_notify", title: "تنبيه آية اليوم", desc: "يظهر كل يوم الساعة ٩ مساءً", icon: "menu_book" },
                 { id: "salat_nabi_notify", title: "تذكير الصلاة على النبي", desc: "تنبيه صوتي دوري", icon: "favorite" }
             ]
         },
         {
-            group: "", // تابع للمجموعة الأولى حسب التصميم
+            group: "",
             items: [
                 { id: "salat_nabi_sound", title: "صوت التذكير الحالي", type: "select", icon: "person_pin", options: [
-                    { val: "salat_1", text: "صل على محمد" },
-                    { val: "salat_2", text: "اللهم صل على محمد" },
-                    { val: "salat_3", text: "صلوا عليه وسلموا تسليما" }
+                    { val: "salli_ala_mohammad", text: "صل على محمد" },
+                    { val: "salat_maher", text: "اللهم صل على محمد (ماهر)" },
+                    { val: "in_allah_yasser", text: "إن الله وملائكته يصلون (ياسر)" }
                 ]}
             ]
         },
@@ -49,7 +50,13 @@ window.renderSettings = function() {
         }
 
         group.items.forEach(item => {
-            const isChecked = localStorage.getItem(item.id) === 'true';
+            // جراحة: التأكد من القيمة الافتراضية true للأذكار والأذان
+            let storedValue = localStorage.getItem(item.id);
+            if (storedValue === null) {
+                storedValue = 'true';
+                localStorage.setItem(item.id, 'true');
+            }
+            const isChecked = storedValue === 'true';
             const selectedVal = localStorage.getItem(item.id) || (item.options ? item.options[0].val : '');
 
             html += `<div class="setting-card">
@@ -85,6 +92,10 @@ window.toggleSettingAction = function(id, isChecked) {
     localStorage.setItem(id, isChecked);
     if (window.callNative) {
         window.callNative('onSettingChanged', id, isChecked);
+        // عند تغيير حالة تنبيهات الأذكار، نحتاج لإعادة جدولة المنبهات في أندرويد
+        if (id === 'azkar_notify' || id === 'azan_notify') {
+             window.callNative('requestAudioStatus'); // وسيلة غير مباشرة لتحفيز التحديث أو يمكن استخدام أي واجهة متاحة
+        }
         window.callNative('vibrate', 30);
     }
 };
@@ -93,7 +104,6 @@ window.updateSelectSetting = function(id, value) {
     localStorage.setItem(id, value);
     if (window.callNative) {
         window.callNative('onSettingChanged', id, value);
-        // تجربة الصوت عند الاختيار لتعزيز تجربة المستخدم
         if (id === 'salat_nabi_sound') {
             window.callNative('playSalatSoundSample', value);
         }

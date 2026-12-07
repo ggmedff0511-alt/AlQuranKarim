@@ -17,12 +17,15 @@ import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.widget.ImageView;
@@ -33,29 +36,23 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 
 import com.batoulapps.adhan.Prayer;
 import com.batoulapps.adhan.PrayerTimes;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
 
-import org.json.JSONObject;
-
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * شاشة مواقيت الصلاة - نسخة الإصلاح الشامل للمحترفين
- * تعليق جراحي: تم تحسين العداد التنازلي ليعمل بكفاءة عالية عبر تخزين وقت الصلاة القادم (Caching)
- * وتقليل العمليات الحسابية المتكررة التي كانت تستنزف البطارية.
+ * تم التعديل جراحياً لإضافة تنبيهات الأذان وضمان عمل النظام بشكل سليم.
  */
 public class PrayerTimesActivity extends AppCompatActivity implements SensorEventListener {
 
@@ -70,7 +67,6 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
     private final Handler countdownHandler = new Handler(Looper.getMainLooper());
     private Runnable countdownRunnable;
     
-    // تعليق جراحي: متغيرات لتخزين وقت الصلاة القادم لتقليل الحسابات
     private long cachedNextTime = 0;
     private String cachedNextName = "";
 
@@ -86,6 +82,9 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
     private SharedPreferences prefs;
     private Vibrator vibrator;
     private boolean hasVibrated = false;
+
+    private MaterialCardView cardAzanWarning;
+    private TextView tvAzanWarningMessage;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -104,11 +103,19 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
         ivCompassBase = findViewById(R.id.ivCompassBase);
         ivCompassNeedle = findViewById(R.id.ivCompassNeedle);
 
-        // جراحة: تحميل آخر إحداثيات معروفة فوراً لتجنب ظهور بيانات افتراضية خاطئة
+        cardAzanWarning = findViewById(R.id.cardAzanWarning);
+        tvAzanWarningMessage = findViewById(R.id.tvAzanWarningMessage);
+
+        // جراحة: تحميل فوري للبيانات قبل عرض الشاشة لمنع الـ Flickering
         this.latitude = prefs.getFloat("last_lat", 30.0444f);
         this.longitude = prefs.getFloat("last_lng", 31.2357f);
         displayOfflinePrayerTimes(latitude, longitude);
+        updateHijriDate(); // جراحة: عرض التاريخ الهجري فوراً عند الفتح
         tvCity.setText(prefs.getString("last_city_name", "جارٍ التحديد..."));
+        
+        // تحديث أولي للعداد قبل بدء الحلقة التكرارية
+        updateNextPrayerCache();
+        updateTimerUI();
 
         findViewById(R.id.layoutNextPrayer).setOnClickListener(v -> {
             long testTime = System.currentTimeMillis() + 10000;
@@ -117,14 +124,10 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
             intent.setAction(PrayerAlarmReceiver.ACTION_PRAYER_ALARM);
             intent.putExtra("prayerName", "اختبار");
             intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-            
-            PendingIntent pi = PendingIntent.getBroadcast(this, 1002, intent, 
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
+            PendingIntent pi = PendingIntent.getBroadcast(this, 1002, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             if (am != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    am.setAlarmClock(new AlarmManager.AlarmClockInfo(testTime, pi), pi);
-                } else { am.setExact(AlarmManager.RTC_WAKEUP, testTime, pi); }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) am.setAlarmClock(new AlarmManager.AlarmClockInfo(testTime, pi), pi);
+                else am.setExact(AlarmManager.RTC_WAKEUP, testTime, pi);
             }
             Toast.makeText(this, "سيتم اختبار الأذان خلال 10 ثوانٍ..", Toast.LENGTH_SHORT).show();
         });
@@ -138,6 +141,126 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         
         checkLocationPermission();
+        
+        cardAzanWarning.setOnClickListener(v -> {
+            // توجيه المستخدم لإعدادات التطبيق عند الضغط على التحذير
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            Uri uri = Uri.fromParts("package", getPackageName(), null);
+            intent.setData(uri);
+            startActivity(intent);
+        });
+    }
+
+    private void checkAzanRequirements() {
+        StringBuilder warning = new StringBuilder();
+        boolean needsAction = false;
+
+        // 1. تحقق من تفعيل الأذان في الإعدادات
+        boolean isAzanEnabled = true;
+        try {
+            isAzanEnabled = prefs.getBoolean("azan_notify", true);
+        } catch (Exception e) {
+            isAzanEnabled = Boolean.parseBoolean(prefs.getString("azan_notify", "true"));
+        }
+        
+        if (!isAzanEnabled) {
+            warning.append("• تنبيه الأذان معطل من الإعدادات.\n");
+            needsAction = true;
+        }
+
+        // 2. تحقق من إذن الإشعارات (Android 13+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                warning.append("• إذن الإشعارات غير مفعل.\n");
+                needsAction = true;
+            }
+        }
+
+        // 3. تحقق من إذن الظهور فوق التطبيقات
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (!Settings.canDrawOverlays(this)) {
+                warning.append("• إذن الظهور فوق التطبيقات مطلوب لعرض شاشة الأذان.\n");
+                needsAction = true;
+            }
+        }
+
+        // 4. تحقق من تحسين البطارية
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                warning.append("• يرجى استثناء التطبيق من تحسين البطارية لضمان دقة المواعيد.\n");
+                needsAction = true;
+            }
+        }
+
+        if (needsAction) {
+            tvAzanWarningMessage.setText("الأذان قد لا يعمل بشكل صحيح للأسباب التالية:\n" + warning.toString().trim() + "\nإضغط هنا للإصلاح.");
+            cardAzanWarning.setVisibility(View.VISIBLE);
+        } else {
+            cardAzanWarning.setVisibility(View.GONE);
+        }
+    }
+
+    /** جراحة: دالة متخصصة لجلب التاريخ الهجري بدقة تقويم أم القرى وعرضه في الواجهة الأصلية */
+    private void updateHijriDate() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                android.icu.text.DateFormat df = android.icu.text.DateFormat.getDateInstance(android.icu.text.DateFormat.LONG, new android.icu.util.ULocale("ar@calendar=islamic-umalqura"));
+                String date = df.format(new Date());
+                if (tvDate != null) tvDate.setText(date);
+            } else {
+                // بديل للأجهزة القديمة
+                SimpleDateFormat sdf = new SimpleDateFormat("dd MMMM yyyy", new Locale("ar"));
+                if (tvDate != null) tvDate.setText(sdf.format(new Date()) + " هـ");
+            }
+        } catch (Exception e) { Log.e(TAG, "Hijri Error", e); }
+    }
+
+    private void updateNextPrayerCache() {
+        cachedNextTime = PrayerCalculator.getNextPrayerTimeMillis(latitude, longitude);
+        cachedNextName = PrayerCalculator.getPrayerName(cachedNextTime, latitude, longitude);
+    }
+
+    private void updateTimerUI() {
+        long now = System.currentTimeMillis();
+        long diff = cachedNextTime - now;
+        if (diff <= 0) {
+            updateNextPrayerCache();
+            diff = cachedNextTime - now;
+        }
+        if (diff > 0) {
+            long hours = (diff / (1000 * 60 * 60)), mins = (diff / (1000 * 60)) % 60, secs = (diff / 1000) % 60;
+            if (tvNextPrayerName != null) tvNextPrayerName.setText(getString(R.string.next_prayer_countdown, cachedNextName));
+            if (tvCountdown != null) tvCountdown.setText(String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs));
+        }
+    }
+
+    private void startCountdownTimer() {
+        if (countdownRunnable != null) countdownHandler.removeCallbacks(countdownRunnable);
+        
+        updateTimerUI(); // تحديث فوري
+
+        countdownRunnable = new Runnable() {
+            @Override
+            public void run() {
+                updateTimerUI();
+                countdownHandler.postDelayed(this, 1000);
+            }
+        };
+        countdownHandler.postDelayed(countdownRunnable, 1000);
+    }
+
+    private void displayOfflinePrayerTimes(double lat, double lng) {
+        try {
+            PrayerTimes times = PrayerCalculator.getTimes(lat, lng);
+            SimpleDateFormat timeFormat = new SimpleDateFormat("hh:mm a", new Locale("ar"));
+            setPrayerItem(findViewById(R.id.layoutFajr), getString(R.string.fajr), timeFormat.format(times.timeForPrayer(Prayer.FAJR)));
+            setPrayerItem(findViewById(R.id.layoutSunrise), getString(R.string.sunrise), timeFormat.format(times.timeForPrayer(Prayer.SUNRISE)));
+            setPrayerItem(findViewById(R.id.layoutDhuhr), getString(R.string.dhuhr), timeFormat.format(times.timeForPrayer(Prayer.DHUHR)));
+            setPrayerItem(findViewById(R.id.layoutAsr), getString(R.string.asr), timeFormat.format(times.timeForPrayer(Prayer.ASR)));
+            setPrayerItem(findViewById(R.id.layoutMaghrib), getString(R.string.maghrib), timeFormat.format(times.timeForPrayer(Prayer.MAGHRIB)));
+            setPrayerItem(findViewById(R.id.layoutIsha), getString(R.string.isha), timeFormat.format(times.timeForPrayer(Prayer.ISHA)));
+        } catch (Exception ignored) {}
     }
 
     private void checkLocationPermission() {
@@ -165,60 +288,11 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
         this.latitude = lat; this.longitude = lng;
         this.qiblaDegree = (float) calculateQibla(lat, lng);
         prefs.edit().putFloat("last_lat", (float) lat).putFloat("last_lng", (float) lng).apply();
-        
-        // جراحة: تحديث التوقيت المخزن عند تغيير الموقع
-        cachedNextTime = PrayerCalculator.getNextPrayerTimeMillis(lat, lng);
-        cachedNextName = PrayerCalculator.getPrayerName(cachedNextTime, lat, lng);
-        
+        updateNextPrayerCache();
         displayOfflinePrayerTimes(lat, lng);
         updateCityName(lat, lng);
+        updateHijriDate(); // جراحة: تحديث التاريخ الهجري عند تحديث الموقع
         startCountdownTimer();
-    }
-
-    private void startCountdownTimer() {
-        if (countdownRunnable != null) countdownHandler.removeCallbacks(countdownRunnable);
-        
-        // جراحة: حساب الوقت القادم مرة واحدة فقط خارج حلقة التكرار لزيادة كفاءة التطبيق
-        if (cachedNextTime <= System.currentTimeMillis()) {
-            cachedNextTime = PrayerCalculator.getNextPrayerTimeMillis(latitude, longitude);
-            cachedNextName = PrayerCalculator.getPrayerName(cachedNextTime, latitude, longitude);
-        }
-
-        countdownRunnable = new Runnable() {
-            @Override
-            public void run() {
-                long now = System.currentTimeMillis();
-                long diff = cachedNextTime - now;
-                
-                if (diff <= 0) {
-                    // إعادة الحساب عند انتهاء الصلاة الحالية
-                    cachedNextTime = PrayerCalculator.getNextPrayerTimeMillis(latitude, longitude);
-                    cachedNextName = PrayerCalculator.getPrayerName(cachedNextTime, latitude, longitude);
-                    diff = cachedNextTime - now;
-                }
-                
-                if (diff > 0) {
-                    long hours = (diff / (1000 * 60 * 60)), mins = (diff / (1000 * 60)) % 60, secs = (diff / 1000) % 60;
-                    tvNextPrayerName.setText(getString(R.string.next_prayer_countdown, cachedNextName));
-                    tvCountdown.setText(String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs));
-                    countdownHandler.postDelayed(this, 1000);
-                }
-            }
-        };
-        countdownHandler.post(countdownRunnable);
-    }
-
-    private void displayOfflinePrayerTimes(double lat, double lng) {
-        try {
-            PrayerTimes times = PrayerCalculator.getTimes(lat, lng);
-            SimpleDateFormat timeFormat = new SimpleDateFormat("hh:mm a", new Locale("ar"));
-            setPrayerItem(findViewById(R.id.layoutFajr), getString(R.string.fajr), timeFormat.format(times.timeForPrayer(Prayer.FAJR)));
-            setPrayerItem(findViewById(R.id.layoutSunrise), getString(R.string.sunrise), timeFormat.format(times.timeForPrayer(Prayer.SUNRISE)));
-            setPrayerItem(findViewById(R.id.layoutDhuhr), getString(R.string.dhuhr), timeFormat.format(times.timeForPrayer(Prayer.DHUHR)));
-            setPrayerItem(findViewById(R.id.layoutAsr), getString(R.string.asr), timeFormat.format(times.timeForPrayer(Prayer.ASR)));
-            setPrayerItem(findViewById(R.id.layoutMaghrib), getString(R.string.maghrib), timeFormat.format(times.timeForPrayer(Prayer.MAGHRIB)));
-            setPrayerItem(findViewById(R.id.layoutIsha), getString(R.string.isha), timeFormat.format(times.timeForPrayer(Prayer.ISHA)));
-        } catch (Exception ignored) {}
     }
 
     private double calculateQibla(double lat, double lon) {
@@ -243,40 +317,6 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
         });
     }
 
-    private void fetchPrayerTimesOnline(double lat, double lng) {
-        executorService.execute(() -> {
-            try {
-                URL url = new URL("https://api.aladhan.com/v1/timings?latitude=" + lat + "&longitude=" + lng + "&method=5");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                StringBuilder sb = new StringBuilder(); String line;
-                while ((line = reader.readLine()) != null) sb.append(line);
-                reader.close();
-                JSONObject timings = new JSONObject(sb.toString()).getJSONObject("data").getJSONObject("timings");
-                runOnUiThread(() -> updateUI(timings));
-            } catch (Exception ignored) {}
-        });
-    }
-
-    private void updateUI(JSONObject timings) {
-        try {
-            setPrayerItem(findViewById(R.id.layoutFajr), getString(R.string.fajr), formatTo12h(timings.getString("Fajr")));
-            setPrayerItem(findViewById(R.id.layoutSunrise), getString(R.string.sunrise), formatTo12h(timings.getString("Sunrise")));
-            setPrayerItem(findViewById(R.id.layoutDhuhr), getString(R.string.dhuhr), formatTo12h(timings.getString("Dhuhr")));
-            setPrayerItem(findViewById(R.id.layoutAsr), getString(R.string.asr), formatTo12h(timings.getString("Asr")));
-            setPrayerItem(findViewById(R.id.layoutMaghrib), getString(R.string.maghrib), formatTo12h(timings.getString("Maghrib")));
-            setPrayerItem(findViewById(R.id.layoutIsha), getString(R.string.isha), formatTo12h(timings.getString("Isha")));
-        } catch (Exception ignored) {}
-    }
-
-    private String formatTo12h(String time24) {
-        try {
-            SimpleDateFormat sdf24 = new SimpleDateFormat("HH:mm", Locale.US), sdf12 = new SimpleDateFormat("hh:mm a", new Locale("ar"));
-            Date date = sdf24.parse(time24);
-            return date != null ? sdf12.format(date) : time24;
-        } catch (Exception e) { return time24; }
-    }
-
     private void setPrayerItem(View view, String name, String time) {
         if (view == null) return;
         TextView tvName = view.findViewById(R.id.tvPrayerName), tvTime = view.findViewById(R.id.tvPrayerTime);
@@ -289,7 +329,9 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
         super.onResume();
         if (accelerometer != null) sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
         if (magnetometer != null) sensorManager.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_UI);
+        updateHijriDate();
         startCountdownTimer();
+        checkAzanRequirements(); // تحقق من المتطلبات عند العودة للنشاط
     }
 
     @Override
@@ -303,7 +345,6 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
     public void onSensorChanged(SensorEvent event) {
         if (event.sensor == accelerometer) { lowPass(event.values, lastAccelerometer); lastAccelerometerSet = true; }
         else if (event.sensor == magnetometer) { lowPass(event.values, lastMagnetometer); lastMagnetometerSet = true; }
-        
         if (lastAccelerometerSet && lastMagnetometerSet) {
             float[] R = new float[9], orientation = new float[3];
             if (SensorManager.getRotationMatrix(R, null, lastAccelerometer, lastMagnetometer)) {
@@ -312,7 +353,6 @@ public class PrayerTimesActivity extends AppCompatActivity implements SensorEven
                 GeomagneticField geoField = new GeomagneticField((float) latitude, (float) longitude, 0, System.currentTimeMillis());
                 azimuthInDegrees += geoField.getDeclination();
                 azimuthInDegrees = (azimuthInDegrees + 360) % 360;
-
                 applySmoothRotation(ivCompassBase, -azimuthInDegrees);
                 applySmoothRotation(ivCompassNeedle, qiblaDegree - azimuthInDegrees);
                 checkQiblaAlignment(qiblaDegree - azimuthInDegrees);

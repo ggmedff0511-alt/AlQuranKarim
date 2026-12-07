@@ -32,8 +32,6 @@ import okhttp3.Response;
 /**
  * ميزة منفصلة: إدارة بيانات القرآن الكريم (تم التحديث لدعم التحميل والقراءة بدون نت)
  * وظيفتها: جلب الآيات من السيرفر أو الذاكرة المحلية وإدارة عملية التحميل.
- * جراحة: تم تحسين دالة جلب التحميلات المفصلة لتشمل نوع القارئ والسيرفر لضمان عملها أوفلاين.
- * تم إضافة محرك جلب الطوابع الزمنية (Timestamps) لضمان دقة التظليل في نمط السورة الكاملة.
  */
 public class QuranDataManager {
     private static final String TAG = "QuranDataManager";
@@ -146,15 +144,10 @@ public class QuranDataManager {
         });
     }
 
-    /**
-     * جراحة: تطوير عملية تحميل السورة لتكون أكثر ذكاءً ومقاومة للفشل الأوفلاين
-     * تم إضافة جلب الطوابع الزمنية (Timestamps) لضمان دقة التظليل عند التحميل
-     */
     public void downloadSurah(int surahId, String reciterId) {
         executor.execute(() -> {
             boolean audioSuccess = false;
             try {
-                // 1. تحميل النص لضمان القراءة بدون إنترنت
                 String urlText = "https://api.quran.com/api/v4/quran/verses/uthmani?chapter_number=" + surahId;
                 Request requestText = new Request.Builder().url(urlText).header("User-Agent", "Mozilla/5.0").build();
                 try (Response response = httpClient.newCall(requestText).execute()) {
@@ -164,13 +157,11 @@ public class QuranDataManager {
                     }
                 }
 
-                // 2. تحميل الطوابع الزمنية (Timestamps) لنمط السورة الكاملة
                 String type = prefs.getString("reciter_type_" + reciterId, "ayah");
                 if ("surah".equals(type)) {
                     fetchTimestampsInternal(surahId, reciterId);
                 }
 
-                // 3. تحميل الصوتيات مع دعم المحاولات المتعددة
                 String server = prefs.getString("reciter_server_" + reciterId, "");
                 int downloadedCount = 0;
 
@@ -209,10 +200,59 @@ public class QuranDataManager {
         });
     }
 
+    public void deleteSurah(int surahId) {
+        executor.execute(() -> {
+            try {
+                File base = activity.getExternalFilesDir(null);
+                if (base == null) return;
+                
+                // 1. Delete Audio for all reciters
+                File audioDir = new File(base, "quran/audio");
+                if (audioDir.exists()) {
+                    File[] recDirs = audioDir.listFiles();
+                    if (recDirs != null) {
+                        for (File rDir : recDirs) {
+                            File sDir = new File(rDir, String.valueOf(surahId));
+                            if (sDir.exists()) deleteRecursive(sDir);
+                        }
+                    }
+                }
+                
+                // 2. Delete Text
+                File textFile = new File(base, "quran/text/" + surahId + ".json");
+                if (textFile.exists()) textFile.delete();
+                
+                // 3. Delete Timestamps
+                File tsDir = new File(base, "quran/timestamps");
+                if (tsDir.exists()) {
+                    File[] tsFiles = tsDir.listFiles();
+                    if (tsFiles != null) {
+                        for (File f : tsFiles) {
+                            if (f.getName().endsWith("_" + surahId + ".json")) f.delete();
+                        }
+                    }
+                }
+                
+                updateUI();
+                activity.runOnUiThread(() -> Toast.makeText(activity, "تم حذف السورة بنجاح", Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                Log.e(TAG, "DeleteSurah error", e);
+            }
+        });
+    }
+
+    private void deleteRecursive(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) deleteRecursive(child);
+            }
+        }
+        file.delete();
+    }
+
     private void fetchTimestampsInternal(int surahId, String reciterId) {
         try {
-            // استخدام API Quran.com لجلب الطوابع الزمنية (المعرف 7 هو ماهر المعيقلي كمثال)
-            // ملاحظة: قد نحتاج لخريطة لربط معرفات التطبيق بمعرفات الـ API
             String url = String.format(Locale.US, "https://api.quran.com/api/v4/recitations/7/by_chapter/%d", surahId);
             Request request = new Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build();
             try (Response response = httpClient.newCall(request).execute()) {
@@ -238,131 +278,18 @@ public class QuranDataManager {
                 if (data != null) {
                     final String b64 = Base64.encodeToString(data.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
                     activity.runOnUiThread(() -> activity.runJS("if(window." + callback + ") " + callback + "('" + b64 + "')"));
+                } else {
+                    activity.runOnUiThread(() -> activity.runJS("if(window." + callback + ") " + callback + "(null)"));
                 }
-            } catch (Exception e) { Log.e(TAG, "fetchTimestamps error", e); }
+            } catch (Exception e) {
+                Log.e(TAG, "fetchTimestamps error", e);
+                activity.runOnUiThread(() -> activity.runJS("if(window." + callback + ") " + callback + "(null)"));
+            }
         });
     }
 
-    private void saveLocalTimestamps(int s, String r, String data) {
-        try {
-            File f = new File(activity.getFilesDir(), "ts_" + r + "_" + s + ".json");
-            try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(data.getBytes(StandardCharsets.UTF_8)); }
-        } catch (Exception ignored) {}
-    }
-
-    private String readLocalTimestamps(int s, String r) {
-        try {
-            File f = new File(activity.getFilesDir(), "ts_" + r + "_" + s + ".json");
-            if (!f.exists()) return null;
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
-                String l; while((l = reader.readLine()) != null) sb.append(l);
-            }
-            return sb.toString();
-        } catch (Exception e) { return null; }
-    }
-
-    public void deleteSurah(int surahId) {
-        executor.execute(() -> {
-            try {
-                // حذف النص
-                File textFile = new File(activity.getFilesDir(), "surah_" + surahId + ".json");
-                if (textFile.exists()) textFile.delete();
-
-                // حذف الطوابع
-                File[] files = activity.getFilesDir().listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        if (f.getName().startsWith("ts_") && f.getName().endsWith("_" + surahId + ".json")) f.delete();
-                    }
-                }
-
-                // حذف الصوتيات
-                File base = activity.getExternalFilesDir(null);
-                if (base != null) {
-                    File audioDir = new File(base, "quran/audio");
-                    if (audioDir.exists()) {
-                        File[] reciters = audioDir.listFiles();
-                        if (reciters != null) {
-                            for (File r : reciters) {
-                                File sDir = new File(r, String.valueOf(surahId));
-                                if (sDir.exists()) deleteRecursive(sDir);
-                            }
-                        }
-                    }
-                }
-                updateUI();
-                activity.runOnUiThread(() -> Toast.makeText(activity, "تم حذف السورة", Toast.LENGTH_SHORT).show());
-            } catch (Exception e) { Log.e(TAG, "Delete error", e); }
-        });
-    }
-
-    private void updateUI() {
-        activity.runOnUiThread(() -> {
-            List<Integer> ids = getDownloadedSurahIds();
-            String idsJson = new JSONArray(ids).toString();
-            String idsB64 = Base64.encodeToString(idsJson.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-            activity.runJS("if(window.onDownloadedSurahsReceived) onDownloadedSurahsReceived('" + idsB64 + "')");
-
-            String detailedJson = getAllDownloadsDetailedJson();
-            String detailedB64 = Base64.encodeToString(detailedJson.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-            activity.runJS("if(window.onDetailedDownloadsReceived) onDetailedDownloadsReceived('" + detailedB64 + "')");
-        });
-    }
-
-    private void deleteRecursive(File fileOrDirectory) {
-        if (fileOrDirectory.isDirectory()) {
-            File[] children = fileOrDirectory.listFiles();
-            if (children != null) {
-                for (File child : children) deleteRecursive(child);
-            }
-        }
-        fileOrDirectory.delete();
-    }
-
-    private void downloadFile(String urlStr, File target) throws Exception {
-        if (target == null) return;
-        if (target.exists() && target.length() > 500) return;
-        if (target.getParentFile() != null) target.getParentFile().mkdirs();
-        
-        Request request = new Request.Builder()
-                .url(urlStr)
-                .header("User-Agent", "Mozilla/5.0")
-                .build();
-
-        try (Response response = httpClient.newCall(request).execute()) {
-            if (!response.isSuccessful()) throw new IOException("Failed to download file: " + response);
-            try (InputStream is = response.body().byteStream(); FileOutputStream fos = new FileOutputStream(target)) {
-                byte[] buffer = new byte[16384]; int read;
-                while ((read = is.read(buffer)) != -1) fos.write(buffer, 0, read);
-            }
-        }
-    }
-
-    private File getAudioPath(String reciter, int s, int a, boolean isFullSurah) {
-        File base = activity.getExternalFilesDir(null);
-        if (base == null) return null;
-        if (isFullSurah) return new File(base, "quran/audio/" + reciter + "/" + s + "/1.mp3");
-        return new File(base, "quran/audio/" + reciter + "/" + s + "/" + a + ".mp3");
-    }
-
-    private void saveLocalText(int id, String data) {
-        try {
-            File f = new File(activity.getFilesDir(), "surah_" + id + ".json");
-            try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(data.getBytes(StandardCharsets.UTF_8)); }
-        } catch (Exception ignored) {}
-    }
-
-    private String readLocalText(int id) {
-        try {
-            File f = new File(activity.getFilesDir(), "surah_" + id + ".json");
-            if (!f.exists()) return null;
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
-                String l; while((l = r.readLine()) != null) sb.append(l);
-            }
-            return applyDataPatches(id, sb.toString());
-        } catch (Exception e) { return null; }
+    public void updateUI() {
+        activity.runOnUiThread(() -> activity.runJS("if(window.refreshDownloads) refreshDownloads()"));
     }
 
     public List<Integer> getDownloadedSurahIds() {
@@ -410,10 +337,8 @@ public class QuranDataManager {
                 String recId = recDir.getName();
                 String recName = reciterNamesCache.get(recId);
                 if (recName == null) recName = recId.replace("_", " ");
-                
                 String recType = prefs.getString("reciter_type_" + recId, "ayah");
                 String recServer = prefs.getString("reciter_server_" + recId, "");
-                
                 File[] surahDirs = recDir.listFiles();
                 if (surahDirs == null) continue;
                 for (File sDir : surahDirs) {
@@ -437,13 +362,85 @@ public class QuranDataManager {
     private String applyDataPatches(int surahId, String data) {
         if (data == null) return null;
         if (surahId == 3) {
-            data = data.replaceAll("(أُولُواْ?|أُو۟لُوا۟?|أُوْلُواْ?)\\s+(أُولُواْ?|أُو۟لُوا۟?|أُوْلُواْ?)", "أُولُو");
-            data = data.replace("أُو۟لُوا۟ ٱلْأَلْبَٰبِ", "أُولُو الْأَلْبَابِ")
-                       .replace("أُو۟لُوا۟ الْأَلْبَٰبِ", "أُولُو الْأَلْبَابِ")
-                       .replace("أُوْلُواْ ٱلْأَلْبَٰبِ", "أُولُو الْأَلْبَابِ")
-                       .replace("أُوْلُواْ الْأَلْبَٰبِ", "أُولُو الْأَلْبَابِ")
-                       .replace("الْأَلْبَٰبِ", "الْأَلْبَابِ");
+            data = data.replaceAll("أُو[\\u064F\\u06DF\\u06E1\\u0652]*لُواْ?", "أُولُو")
+                       .replaceAll("أَل[\\u0652]*ب[\\u064E\\u0670\\u064e]*ب", "أَلْبَاب")
+                       .replace("الْأَلْبَبِ", "الْأَلْبَابِ")
+                       .replace("ٱلْأَلْبَبِ", "الْأَلْبَابِ")
+                       .replace("الْأَلْبَٰبِ", "الْأَلْبَابِ")
+                       .replace("ٱلْأَلْبَٰبِ", "الْأَلْبَابِ");
         }
         return data;
+    }
+
+    private void downloadFile(String urlStr, String localPath) throws IOException {
+        Request request = new Request.Builder().url(urlStr).header("User-Agent", "Mozilla/5.0").build();
+        try (Response response = httpClient.newCall(request).execute()) {
+            if (!response.isSuccessful()) throw new IOException("Failed to download file: " + response);
+            File file = new File(localPath);
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(file)) {
+                fos.write(response.body().bytes());
+            }
+        }
+    }
+
+    private String getAudioPath(String reciterId, int surah, int ayah, boolean isFullSurah) {
+        File base = activity.getExternalFilesDir(null);
+        if (isFullSurah) {
+            return new File(base, "quran/audio/" + reciterId + "/" + surah + "/full.mp3").getAbsolutePath();
+        } else {
+            return new File(base, "quran/audio/" + reciterId + "/" + surah + "/" + ayah + ".mp3").getAbsolutePath();
+        }
+    }
+
+    private void saveLocalText(int surahId, String content) {
+        try {
+            File file = new File(activity.getExternalFilesDir(null), "quran/text/" + surahId + ".json");
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(file)) {
+                fos.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) { Log.e(TAG, "saveLocalText error", e); }
+    }
+
+    private String readLocalText(int surahId) {
+        try {
+            File file = new File(activity.getExternalFilesDir(null), "quran/text/" + surahId + ".json");
+            if (!file.exists()) return null;
+            try (FileInputStream fis = new FileInputStream(file);
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(fis, StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line);
+                return sb.toString();
+            }
+        } catch (Exception e) { return null; }
+    }
+
+    private void saveLocalTimestamps(int surahId, String reciterId, String content) {
+        try {
+            File file = new File(activity.getExternalFilesDir(null), "quran/timestamps/" + reciterId + "_" + surahId + ".json");
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(file)) {
+                fos.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) { Log.e(TAG, "saveLocalTimestamps error", e); }
+    }
+
+    private String readLocalTimestamps(int surahId, String reciterId) {
+        try {
+            File file = new File(activity.getExternalFilesDir(null), "quran/timestamps/" + reciterId + "_" + surahId + ".json");
+            if (!file.exists()) return null;
+            try (FileInputStream fis = new FileInputStream(file);
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(fis, StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line);
+                return sb.toString();
+            }
+        } catch (Exception e) { return null; }
     }
 }

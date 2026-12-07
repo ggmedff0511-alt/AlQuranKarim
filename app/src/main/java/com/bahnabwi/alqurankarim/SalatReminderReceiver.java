@@ -10,59 +10,69 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.MediaPlayer;
 import android.os.Build;
+import android.os.PowerManager;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
 
+/**
+ * مستقبل تذكير الصلاة على النبي ﷺ - المصحف الكوني
+ * تم التعديل جراحياً لضمان العمل في وضع الخمول (Doze Mode) وعند إغلاق التطبيق
+ */
 public class SalatReminderReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "SalatNabiReminder";
     public static final String ACTION_SALAT_REMINDER = "com.bahnabwi.alqurankarim.ACTION_SALAT_REMINDER";
+    public static final String ACTION_FORCE_TEST = "com.bahnabwi.alqurankarim.FORCE_TEST_SALAT";
     private static final String TAG = "SalatReminderReceiver";
     private static final String PREFS_NAME = "quran_prefs";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
-        Log.d(TAG, "onReceive: " + action);
-
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         
-        boolean enabled = false;
+        // جراحة: استخدام WakeLock قصير لضمان سماع الصوت حتى لو كان الهاتف مغلقاً
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        PowerManager.WakeLock wl = null;
+        if (pm != null) {
+            wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "AlQuranKarim:SalatWakeLock");
+            wl.acquire(10000L);
+        }
+
         try {
-            enabled = prefs.getBoolean("salat_nabi_notify", false);
-        } catch (Exception e) {
-            try {
-                enabled = Boolean.parseBoolean(prefs.getString("salat_nabi_notify", "false"));
-            } catch (Exception ignored) {}
-        }
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            boolean enabled = safeGetBoolean(prefs, "salat_nabi_notify", false);
+            int interval = safeGetInt(prefs, "salat_nabi_interval", 15);
 
-        int interval = 15;
-        try {
-            interval = prefs.getInt("salat_nabi_interval", 15);
-        } catch (Exception e) {
-            try {
-                interval = Integer.parseInt(prefs.getString("salat_nabi_interval", "15"));
-            } catch (Exception ignored) {}
-        }
-
-        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || 
-            Intent.ACTION_MY_PACKAGE_REPLACED.equals(action) ||
-            Intent.ACTION_TIME_CHANGED.equals(action) ||
-            Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
-            
-            if (enabled) {
-                Log.d(TAG, "Re-scheduling reminder after system event");
-                scheduleReminder(context, interval);
+            if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+                if (enabled) scheduleReminder(context, interval);
+                return;
             }
-            return;
-        }
 
-        if (ACTION_SALAT_REMINDER.equals(action)) {
-            if (enabled) {
-                showNotification(context);
-                playReminderSound(context);
-                // إعادة الجدولة التلقائية للتذكير التالي
-                scheduleReminder(context, interval);
+            if (ACTION_SALAT_REMINDER.equals(action) || ACTION_FORCE_TEST.equals(action)) {
+                if (enabled || ACTION_FORCE_TEST.equals(action)) {
+                    showNotification(context);
+                    playReminderSound(context);
+                    
+                    // جراحة: إعادة الجدولة التلقائية دائماً لضمان استمرارية التنبيه
+                    if (ACTION_SALAT_REMINDER.equals(action)) {
+                        scheduleReminder(context, interval);
+                    }
+                }
             }
+        } finally {
+            if (wl != null && wl.isHeld()) wl.release();
+        }
+    }
+
+    private boolean safeGetBoolean(SharedPreferences prefs, String key, boolean defValue) {
+        try { return prefs.getBoolean(key, defValue); }
+        catch (Exception e) { return Boolean.parseBoolean(prefs.getString(key, String.valueOf(defValue))); }
+    }
+
+    private int safeGetInt(SharedPreferences prefs, String key, int defValue) {
+        try { return prefs.getInt(key, defValue); }
+        catch (Exception e) {
+            try { return Integer.parseInt(prefs.getString(key, String.valueOf(defValue))); }
+            catch (Exception ignored) { return defValue; }
         }
     }
 
@@ -72,20 +82,17 @@ public class SalatReminderReceiver extends BroadcastReceiver {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "تذكير بالصلاة على النبي", NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("تذكيرات دورية للصلاة على النبي ﷺ");
             nm.createNotificationChannel(channel);
         }
 
-        Intent mainIntent = new Intent(context, MainActivity.class);
-        mainIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        PendingIntent pi = PendingIntent.getActivity(context, 2002, mainIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent ni = new Intent(context, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(context, 2002, ni, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("تذكير بالصلاة على النبي ﷺ")
                 .setContentText("اللهم صل وسلم على نبينا محمد")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
                 .setContentIntent(pi);
 
@@ -97,12 +104,10 @@ public class SalatReminderReceiver extends BroadcastReceiver {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             String soundId = prefs.getString("salat_nabi_sound", "salli_ala_mohammad");
             
-            if (soundId.contains("/")) soundId = soundId.substring(soundId.lastIndexOf("/") + 1);
-            
-            // تحويل الأسماء العربية القديمة لضمان العمل
-            if (soundId.contains("نغمة") || soundId.equals("default")) soundId = "salli_ala_mohammad";
-            else if (soundId.contains("الصلاة") || soundId.contains("ماهر")) soundId = "salat_maher";
-            else if (soundId.contains("إن_الله") || soundId.contains("ياسر")) soundId = "in_allah_yasser";
+            // جراحة: تحسين اختيار ملف الصوت لضمان التشغيل حتى لو تغيرت مسميات الإعدادات
+            if (soundId.contains("salat_maher")) soundId = "salat_maher";
+            else if (soundId.contains("in_allah_yasser")) soundId = "in_allah_yasser";
+            else soundId = "salli_ala_mohammad";
 
             int resId = context.getResources().getIdentifier(soundId, "raw", context.getPackageName());
             if (resId == 0) resId = R.raw.salli_ala_mohammad;
@@ -112,48 +117,42 @@ public class SalatReminderReceiver extends BroadcastReceiver {
                 mp.setOnCompletionListener(MediaPlayer::release);
                 mp.start();
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Error playing reminder sound", e);
-        }
+        } catch (Exception e) { Log.e(TAG, "Error playing sound", e); }
     }
 
     public static void scheduleReminder(Context context, int intervalMinutes) {
-        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarmManager == null) return;
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
 
         Intent intent = new Intent(context, SalatReminderReceiver.class);
         intent.setAction(ACTION_SALAT_REMINDER);
+        intent.setPackage(context.getPackageName()); // جراحة: تحديد الحزمة لضمان الدقة
         
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent pi = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        // حساب وقت التنبيه القادم بالدقائق
-        long intervalMillis = (long) Math.max(1, intervalMinutes) * 60 * 1000L;
-        long triggerTime = System.currentTimeMillis() + intervalMillis;
+        long triggerTime = System.currentTimeMillis() + ((long) Math.max(1, intervalMinutes) * 60 * 1000L);
 
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent);
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent);
-            } else {
-                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent);
-            }
-            Log.d(TAG, "Scheduled next reminder in " + intervalMinutes + " minutes");
-        } catch (SecurityException e) {
-            // حل بديل في حال عدم توفر إذن التنبيهات الدقيقة
-            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent);
-            Log.w(TAG, "Exact alarm permission missing, used non-exact fallback");
+        // جراحة: استخدام setAlarmClock للتذكير الدوري أيضاً لضمان استيقاظ النظام بالكامل
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Intent infoIntent = new Intent(context, MainActivity.class);
+            PendingIntent infoPi = PendingIntent.getActivity(context, 2003, infoIntent, PendingIntent.FLAG_IMMUTABLE);
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerTime, infoPi), pi);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pi);
+        } else {
+            am.setExact(AlarmManager.RTC_WAKEUP, triggerTime, pi);
         }
     }
 
     public static void cancelReminder(Context context) {
-        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         Intent intent = new Intent(context, SalatReminderReceiver.class);
         intent.setAction(ACTION_SALAT_REMINDER);
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        if (alarmManager != null) {
-            alarmManager.cancel(pendingIntent);
-            Log.d(TAG, "Cancelled salat reminders");
+        intent.setPackage(context.getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (am != null && pi != null) {
+            am.cancel(pi);
+            pi.cancel();
         }
     }
 }
