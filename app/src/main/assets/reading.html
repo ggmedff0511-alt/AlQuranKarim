@@ -4,82 +4,87 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>شاشة القراءة - المصحف الكوني</title>
-    <!-- جراحة: تم تحويل كافة الخطوط والأيقونات لتعمل محلياً (Offline 100%) لضمان استقرار العرض وسرعته القصوى بدون إنترنت -->
+    <!-- جراحة: الربط بالملفات المحلية مع الحفاظ على الأداء -->
     <link rel="stylesheet" href="common.css">
     <link rel="stylesheet" href="reading.css">
 </head>
 <body class="reading-body">
     <div id="reading-screen">
-        <!-- الهيدر العلوي: تصميم مادي (M3) متوافق مع الهوية البصرية (أيقونات اليسار، العنوان في الوسط، الرجوع في اليمين) -->
+        <!-- الهيدر العلوي: مطابق للصورة 1 (الرجوع يمين، الأيقونات يسار، توسيط العنوان) -->
         <header class="m3-top-app-bar">
-            <div class="m3-bar-actions left-actions">
-                <!-- أيقونة القراء -->
+            <!-- زر الرجوع (يمين) - جراحة: أيقونة السهم مطابقة لاتجاه الصورة في RTL -->
+            <button class="m3-icon-btn exit-btn" onclick="window.parent.loadPage('index')">
+                <span class="material-symbols-rounded">arrow_back</span>
+            </button>
+
+            <!-- معلومات السورة المركزية: العنوان والجزء -->
+            <div class="header-center-info">
+                <h2 id="mushaf-surah-title">سورة الفاتحة</h2>
+                <div class="meta-container">
+                    <span id="mushaf-juz-info" class="meta-line">الجزء ١</span>
+                    <span id="mushaf-reciter-name" class="meta-line gold-text" style="display:none">بصوت ماهر المعيقلي</span>
+                </div>
+            </div>
+
+            <!-- مجموعة أزرار اليسار: (قراء، مفضلة) مطابق للصورة 1 -->
+            <div class="left-actions">
                 <button class="m3-icon-btn" onclick="window.parent.loadPage('reciters')">
-                    <span class="material-symbols-rounded">group</span>
+                    <span class="material-symbols-rounded">groups</span>
                 </button>
-                <!-- أيقونة التحميل المطور (تعمل أوفلاين مع الطوابع الزمنية) -->
-                <button class="m3-icon-btn" id="download-surah-btn" onclick="downloadCurrentSurah()">
-                    <span class="material-symbols-rounded">download_for_offline</span>
-                </button>
-                <!-- أيقونة المفضلة -->
                 <button class="m3-icon-btn" onclick="toggleBookmark()">
                     <span class="material-symbols-rounded" id="bookmark-icon">star</span>
                 </button>
             </div>
-
-            <!-- معلومات السورة المركزية -->
-            <div class="header-center-info">
-                <h2 id="mushaf-surah-title">سورة الفاتحة</h2>
-                <span id="mushaf-juz-info" class="meta-line">الجزء ١</span>
-                <span id="mushaf-reciter-name" class="meta-line gold-text">بصوت ماهر المعيقلي</span>
-            </div>
-
-            <!-- زر الخروج/الرجوع -->
-            <button class="m3-icon-btn exit-btn" onclick="window.parent.loadPage('index')">
-                <span class="material-symbols-rounded">arrow_forward</span>
-            </button>
         </header>
 
-        <!-- منطقة عرض المصحف: بطاقة كحلي ملكي وحواف دائرية -->
+        <!-- منطقة عرض المصحف -->
         <main class="mushaf-viewport" onclick="handleViewportClick()">
             <div class="mushaf-page-card">
                 <div id="quran-render-content" class="quran-render">
-                    <!-- يتم ضخ الآيات والبسملة هنا برمجياً عبر script.js -->
+                    <!-- يتم ضخ الآيات والبسملة هنا برمجياً -->
                 </div>
             </div>
         </main>
 
-        <!-- مشغل الصوت السفلي العائم (Floating Player) -->
+        <!-- مشغل الصوت السفلي: جراحة الترتيب والمطابقة التامة للصورة 1 (من اليمين لليسار) -->
         <div class="m3-fab-player" id="audio-player-ui">
+            <!-- 1. زر الإغلاق -->
             <button class="player-action-btn" onclick="toggleUI()">
                 <span class="material-symbols-rounded">close</span>
             </button>
 
+            <!-- 2. زر السابق -->
             <button class="player-action-btn" onclick="prevAyahAction()">
                 <span class="material-symbols-rounded">skip_previous</span>
             </button>
 
-            <div class="player-btn-wrapper">
-                <button class="player-action-btn" id="sleep-mode-btn" onclick="toggleSleepPopup(event)">
-                    <span class="material-symbols-rounded">nightlight_round</span>
-                </button>
-                <div id="sleep-timer-popup" class="sleep-popup">
-                    <div class="sleep-popup-item" onclick="setSleepTimer(15)">١٥ دقيقة</div>
-                    <div class="sleep-popup-item" onclick="setSleepTimer(30)">٣٠ دقيقة</div>
-                    <div class="sleep-popup-item cancel" onclick="setSleepTimer(0)">إلغاء</div>
-                </div>
-            </div>
-
+            <!-- 3. زر التشغيل المركزي (ذهبي) -->
             <div class="play-center-wrapper">
                 <button class="play-main-fab" id="play-pause-btn" onclick="togglePlayAction()">
                     <span class="material-symbols-rounded">play_arrow</span>
                 </button>
             </div>
 
+            <!-- 4. زر مؤقت النوم -->
+            <div class="player-btn-wrapper">
+                <button class="player-action-btn" id="sleep-mode-btn" onclick="toggleSleepPopup(event)">
+                    <span class="material-symbols-rounded">nightlight_round</span>
+                </button>
+                <!-- نافذة مؤقت النوم -->
+                <div id="sleep-timer-popup" class="sleep-popup">
+                    <span class="material-symbols-rounded sleep-header-icon">nightlight_round</span>
+                    <div class="sleep-popup-item" onclick="setSleepTimer(15)">١٥ دقيقة</div>
+                    <div class="sleep-popup-item" onclick="setSleepTimer(30)">٣٠ دقيقة</div>
+                    <div class="sleep-popup-item cancel" onclick="setSleepTimer(0)">إلغاء</div>
+                </div>
+            </div>
+
+            <!-- 5. زر التالي -->
             <button class="player-action-btn" onclick="nextAyahAction()">
                 <span class="material-symbols-rounded">skip_next</span>
             </button>
 
+            <!-- 6. زر التكرار -->
             <button class="player-action-btn" onclick="window.callNative('toggleRepeat')">
                 <span class="material-symbols-rounded">repeat</span>
             </button>
@@ -94,7 +99,6 @@
         </div>
     </div>
 
-    <!-- استدعاء محركات المزامنة فائقة الدقة المحدثة -->
     <script src="script.js"></script>
     <script src="reading.js"></script>
 </body>

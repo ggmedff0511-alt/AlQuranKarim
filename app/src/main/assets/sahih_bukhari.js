@@ -1,6 +1,6 @@
 /**
- * المنطق البرمجي المطور لصحيح البخاري - النسخة النهائية المرتبطة بقاعدة البيانات الحقيقية
- * تعليق جراحي: تم إلغاء طبقة "الأبواب" الوهمية التي كانت تسبب التكرار، والربط المباشر ببيانات المستودع.
+ * المنطق البرمجي المطور لصحيح البخاري - المصحف الكوني
+ * تعليق جراحي: تم توحيد المنطق ودعم ميزة "التعليقات والملاحظات" الشخصية لكل حديث مع تحسين العرض.
  */
 
 let currentView = 'index';
@@ -11,9 +11,6 @@ window.onload = function() {
     loadIndex();
 };
 
-/**
- * تعليق جراحي: جلب الفهرس الرئيسي (قائمة الكتب الحقيقية من قاعدة البيانات)
- */
 function loadIndex() {
     currentView = 'index';
     const titleEl = document.querySelector('.lib-title');
@@ -21,44 +18,19 @@ function loadIndex() {
 
     document.getElementById('hadith-container').innerHTML = '<div class="loader-spinner"></div>';
     if (window.parent && window.parent.callNative) {
-        window.parent.callNative('getHadiths', 'bukhari_index', 'onHadithsLoaded');
+        window.parent.callNative('getHadiths', 'sahih_bukhari', 'onHadithsLoaded');
     }
 }
 
-/**
- * تعليق جراحي: الانتقال المباشر لقراءة الأحاديث التابعة للكتاب المختار.
- * تم تعديل هذه الوظيفة لتجاوز مشكلة "الأبواب الثلاثة المكررة".
- */
 window.openChapters = function(bookId, bookTitle) {
-    currentView = 'reading'; // الانتقال للحالة 'reading' مباشرة لضمان جلب الأحاديث
+    currentView = 'reading';
     lastBookId = bookId;
     lastBookTitle = bookTitle;
     document.querySelector('.lib-title').innerText = bookTitle;
     document.getElementById('hadith-container').innerHTML = '<div class="loader-spinner"></div>';
-
-    // استدعاء الأحاديث الحقيقية لهذا الكتاب من قاعدة البيانات عبر المعرف bookId
     window.parent.callNative('getHadiths', 'hadiths_' + bookId, 'onHadithsLoaded');
 };
 
-/**
- * وظيفة الرجوع الذكي
- */
-window.goBack = function() {
-    if (currentView === 'reading') {
-        loadIndex();
-    } else {
-        if (window.parent && window.parent.loadPage) {
-            window.parent.loadPage('library');
-        } else {
-            window.history.back();
-        }
-    }
-};
-
-/**
- * استقبال البيانات ومعالجتها جراحياً
- * تعليق جراحي: تم تنظيف هذه الدالة لتعرض إما الفهرس أو متن الأحاديث الحقيقية فقط.
- */
 window.onHadithsLoaded = function(jsonB64) {
     try {
         const data = JSON.parse(window.parent.decodeSafeData(jsonB64));
@@ -68,7 +40,7 @@ window.onHadithsLoaded = function(jsonB64) {
             data.forEach(item => {
                 html += `
                     <div class="chapter-card" onclick="openChapters(${item.id}, '${item.title}')">
-                        <div class="chapter-num-box">${window.parent.toAr(item.id)}</div>
+                        <div class="chapter-num-box">${window.parent.toAr ? window.parent.toAr(item.id) : item.id}</div>
                         <div class="chapter-info">
                             <span class="chapter-name">${item.title}</span>
                             <span class="chapter-meta">${item.subtitle}</span>
@@ -79,20 +51,34 @@ window.onHadithsLoaded = function(jsonB64) {
         }
         else if (currentView === 'reading') {
             if (!data || data.length === 0) {
-                html = '<div style="text-align:center; padding:40px; opacity:0.7;">لم يتم العثور على أحاديث في هذا الكتاب. يرجى التأكد من تحميل صحيح البخاري.</div>';
+                html = '<div style="text-align:center; padding:40px; opacity:0.7;">لم يتم العثور على أحاديث.</div>';
             } else {
-                data.forEach((h, i) => {
+                data.forEach((h, index) => {
+                    const hNum = h.hadithNumber || index;
+                    const noteKey = `note_bukhari_${hNum}`;
+                    const savedNote = localStorage.getItem(noteKey) || "";
+
                     html += `
                         <div class="hadith-card-full">
                             <div class="hadith-header">
                                 <span class="hadith-tag">${h.title || 'حديث نبوي'}</span>
                                 <div class="hadith-actions">
-                                    <span class="material-symbols-rounded" onclick="copyHadith('${h.matn}')">content_copy</span>
-                                    <span class="material-symbols-rounded" onclick="shareHadith('${h.matn}')">share</span>
+                                    <span class="material-symbols-rounded" onclick="copyHadith('${h.matn || h.text}')">content_copy</span>
+                                    <span class="material-symbols-rounded" onclick="shareHadith('${h.matn || h.text}')">share</span>
                                 </div>
                             </div>
-                            <div class="hadith-matn">${h.matn}</div>
-                            <div class="hadith-footer">درجة الحديث: <span class="gold-text">${h.grade || 'صحيح البخاري'}</span></div>
+                            <div class="hadith-matn">${h.matn || h.text}</div>
+                            <div class="hadith-footer">درجة الحديث: <span class="gold-text">صحيح البخاري</span></div>
+
+                            <!-- جراحة: إضافة ميزة التعليقات والملاحظات بتنسيق احترافي -->
+                            <div class="hadith-notes-wrap">
+                                <div class="notes-label">
+                                    <span class="material-symbols-rounded" style="font-size: 1.1rem !important;">edit_note</span>
+                                    <span>تعليقاتك وملاحظاتك الشخصية:</span>
+                                </div>
+                                <textarea class="notes-input" placeholder="اكتب ملاحظة حول هذا الحديث..."
+                                    oninput="saveNote('${noteKey}', this.value)">${savedNote}</textarea>
+                            </div>
                         </div>`;
                 });
             }
@@ -101,8 +87,12 @@ window.onHadithsLoaded = function(jsonB64) {
         document.getElementById('hadith-container').innerHTML = html;
         window.scrollTo(0, 0);
     } catch(e) {
-        document.getElementById('hadith-container').innerHTML = '<p style="text-align:center;">تعذر تحميل البيانات الحقيقية.</p>';
+        document.getElementById('hadith-container').innerHTML = '<p style="text-align:center;">تعذر تحميل البيانات.</p>';
     }
+};
+
+window.saveNote = function(key, val) {
+    localStorage.setItem(key, val);
 };
 
 window.copyHadith = function(text) {
@@ -111,6 +101,11 @@ window.copyHadith = function(text) {
 
 window.shareHadith = function(text) {
     window.parent.AndroidBridge.shareText(text);
+};
+
+window.goBack = function() {
+    if (currentView === 'reading') loadIndex();
+    else window.parent.loadPage('library');
 };
 
 window.filterChapters = function(query) {

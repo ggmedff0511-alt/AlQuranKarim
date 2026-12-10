@@ -147,6 +147,24 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         webView.setWebChromeClient(new android.webkit.WebChromeClient());
         webView.loadUrl("file:///android_asset/index.html");
 
+        // جراحة: معالجة زر الرجوع في أندرويد ليعمل بكفاءة مع التنقل الداخلي في WebView/iframe وتجنب الخروج غير المخطط
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView != null) {
+                    webView.evaluateJavascript("window.goBack ? window.goBack() : false;", value -> {
+                        if ("false".equals(value) || value == null || "null".equals(value)) {
+                            setEnabled(false);
+                            onBackPressed();
+                        }
+                    });
+                } else {
+                    setEnabled(false);
+                    onBackPressed();
+                }
+            }
+        });
+
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         magnetometer = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
@@ -307,6 +325,62 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             startActivity(new Intent(MainActivity.this, HadithLibraryActivity.class));
         }
 
+        /**
+         * تعليق جراحي: تفعيل وتنفيذ عملية تحميل كتب الحديث الشاملة عبر خيط خلفي محمي من الصدمات
+         */
+        @JavascriptInterface
+        public boolean isBookDownloaded(String bookId) {
+            try {
+                return hadithRepository != null && hadithRepository.isBookDownloaded(bookId);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isBookDownloading(String bookId) {
+            try {
+                return hadithRepository != null && hadithRepository.isBookDownloading(bookId);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void downloadHadithBook(String bookId) {
+            if (hadithRepository == null || bookId == null) return;
+            executorService.execute(() -> {
+                BookEntity book = hadithRepository.getBookStatus(bookId);
+                if (book == null) {
+                    hadithRepository.initializeDefaultBooks();
+                    try { Thread.sleep(200); } catch (Exception ignored) {}
+                    book = hadithRepository.getBookStatus(bookId);
+                }
+                if (book != null) {
+                    hadithRepository.downloadBook(book);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void deleteHadithBook(String bookId) {
+            if (hadithRepository == null) return;
+            executorService.execute(() -> hadithRepository.deleteBookData(bookId));
+        }
+
+        @JavascriptInterface
+        public int getTotalDownloadedHadiths() {
+            return hadithRepository != null ? hadithRepository.getTotalDownloadedHadiths() : 0;
+        }
+
+        @JavascriptInterface
+        public void openHadithBookNative(String bookId, String bookTitle) {
+            Intent intent = new Intent(MainActivity.this, HadithSectionsActivity.class);
+            intent.putExtra("book_id", bookId);
+            intent.putExtra("book_title", bookTitle);
+            startActivity(intent);
+        }
+
         @JavascriptInterface
         public void openDailyWerd() {
             startActivity(new Intent(MainActivity.this, DailyWerdActivity.class));
@@ -384,6 +458,94 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         @JavascriptInterface
         public void fetchTimestamps(int surah, String reciter, String callback) {
             quranDataManager.fetchTimestamps(surah, reciter, callback);
+        }
+
+        /**
+         * تعليق جراحي: دعم تحميل السور وجلب السور المحملة وعرض التنبيهات في شاشة الفهرس
+         */
+        @JavascriptInterface
+        public void downloadSurah(int surahId, String reciterId) {
+            if (quranDataManager != null) {
+                if (reciterId == null || reciterId.isEmpty()) {
+                    reciterId = prefs.getString("q_rec", "Maher_AlMuaiqly_64kbps");
+                }
+                quranDataManager.downloadSurah(surahId, reciterId);
+            }
+        }
+
+        @JavascriptInterface
+        public String getDownloadedSurahs() {
+            try {
+                if (quranDataManager != null) {
+                    List<Integer> ids = quranDataManager.getDownloadedSurahIds();
+                    JSONArray arr = new JSONArray(ids);
+                    return Base64.encodeToString(arr.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                }
+            } catch (Exception e) {
+                Log.e("WebBridge", "getDownloadedSurahs error", e);
+            }
+            return "";
+        }
+
+        /**
+         * تعليق جراحي: توفير تفاصيل التحميلات لشاشة التحميلات (downloads.html)
+         */
+        @JavascriptInterface
+        public void getDetailedDownloads() {
+            executorService.execute(() -> {
+                try {
+                    if (quranDataManager != null) {
+                        String json = quranDataManager.getAllDownloadsDetailedJson();
+                        String b64 = Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                        runJS("if(window.onDetailedDownloadsReceived) onDetailedDownloadsReceived('" + b64 + "');");
+                        runJS("if(window.parent && window.parent.onDetailedDownloadsReceived) window.parent.onDetailedDownloadsReceived('" + b64 + "');");
+                    }
+                } catch (Exception e) {
+                    Log.e("WebBridge", "getDetailedDownloads error", e);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void getDetailedDownloads(String callback) {
+            executorService.execute(() -> {
+                try {
+                    if (quranDataManager != null) {
+                        String json = quranDataManager.getAllDownloadsDetailedJson();
+                        String b64 = Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                        String cb = (callback != null && !callback.isEmpty()) ? callback : "onDetailedDownloadsReceived";
+                        runJS("if(window." + cb + ") " + cb + "('" + b64 + "')");
+                        runJS("if(window.parent && window.parent." + cb + ") window.parent." + cb + "('" + b64 + "')");
+                    }
+                } catch (Exception e) {
+                    Log.e("WebBridge", "getDetailedDownloads error", e);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getDetailedDownloadsBase64() {
+            try {
+                if (quranDataManager != null) {
+                    String json = quranDataManager.getAllDownloadsDetailedJson();
+                    return Base64.encodeToString(json.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                }
+            } catch (Exception e) {
+                Log.e("WebBridge", "getDetailedDownloadsBase64 error", e);
+            }
+            return "";
+        }
+
+        @JavascriptInterface
+        public void deleteSurah(int surahId) {
+            if (quranDataManager != null) {
+                quranDataManager.deleteSurah(surahId);
+            }
+        }
+
+        @JavascriptInterface
+        public void showToast(String msg) {
+            MainActivity.this.showToast(msg);
         }
 
         @JavascriptInterface
@@ -467,39 +629,86 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
             }
         }
 
+        /**
+         * تعليق جراحي: تشغيل عينة صوت التذكير بالصلاة على النبي عند الاختيار
+         */
         @JavascriptInterface
         public void playSalatSoundSample(String soundId) {
             try {
+                if (soundId != null) {
+                    if (soundId.contains("salat_maher")) soundId = "salat_maher";
+                    else if (soundId.contains("in_allah_yasser")) soundId = "in_allah_yasser";
+                    else soundId = "salli_ala_mohammad";
+                } else {
+                    soundId = "salli_ala_mohammad";
+                }
+
                 int resId = getResources().getIdentifier(soundId, "raw", getPackageName());
-                if (resId != 0) {
-                    MediaPlayer mp = MediaPlayer.create(MainActivity.this, resId);
+                if (resId == 0) resId = R.raw.salli_ala_mohammad;
+
+                MediaPlayer mp = MediaPlayer.create(MainActivity.this, resId);
+                if (mp != null) {
                     mp.setOnCompletionListener(MediaPlayer::release);
                     mp.start();
                 }
             } catch (Exception e) { Log.e("SalatSound", "Error", e); }
         }
 
+        /**
+         * تعليق جراحي: قراءة وإعادة الإعدادات الحقيقية لواجهات الويب لضمان المزامنة التامة
+         */
+        @JavascriptInterface
+        public String getSetting(String key, String defaultValue) {
+            try {
+                return prefs.getString(key, defaultValue);
+            } catch (Exception e) {
+                return defaultValue;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean getSettingBoolean(String key, boolean defaultValue) {
+            try {
+                return prefs.getBoolean(key, defaultValue);
+            } catch (Exception e) {
+                return defaultValue;
+            }
+        }
+
         @JavascriptInterface
         public void onSettingChanged(String key, String value) {
             prefs.edit().putString(key, value).apply();
-            if (key.equals("salat_nabi_interval") || key.equals("salat_nabi_notify")) {
-                SalatReminderReceiver.scheduleReminder(MainActivity.this, getSalatInterval());
+            if ("salat_nabi_notify".equals(key)) {
+                boolean enabled = Boolean.parseBoolean(value);
+                prefs.edit().putBoolean("salat_nabi_notify", enabled).apply();
+                if (enabled) SalatReminderReceiver.scheduleReminder(MainActivity.this, getSalatInterval());
+                else SalatReminderReceiver.cancelReminder(MainActivity.this);
+            } else if ("salat_nabi_interval".equals(key)) {
+                try {
+                    int interval = Integer.parseInt(value);
+                    prefs.edit().putInt("salat_nabi_interval", interval).apply();
+                } catch (Exception ignored) {}
+                if (prefs.getBoolean("salat_nabi_notify", false)) {
+                    SalatReminderReceiver.scheduleReminder(MainActivity.this, getSalatInterval());
+                }
+            } else if ("salat_nabi_sound".equals(key)) {
+                prefs.edit().putString("salat_nabi_sound", value).apply();
             }
         }
         
         @JavascriptInterface
         public void onSettingChanged(String key, boolean value) {
             prefs.edit().putBoolean(key, value).apply();
-            if (key.equals("salat_nabi_notify")) {
+            if ("salat_nabi_notify".equals(key)) {
                 if (value) SalatReminderReceiver.scheduleReminder(MainActivity.this, getSalatInterval());
                 else SalatReminderReceiver.cancelReminder(MainActivity.this);
-            } else if (key.equals("azan_notify") || key.equals("azkar_notify")) {
+            } else if ("azan_notify".equals(key) || "azkar_notify".equals(key)) {
                 if (value) PrayerScheduler.scheduleNextPrayer(MainActivity.this);
                 else {
-                    if (key.equals("azan_notify")) PrayerScheduler.cancelAllAlarms(MainActivity.this);
+                    if ("azan_notify".equals(key)) PrayerScheduler.cancelAllAlarms(MainActivity.this);
                     else PrayerScheduler.scheduleNextPrayer(MainActivity.this);
                 }
-            } else if (key.equals("daily_ayah_notify")) {
+            } else if ("daily_ayah_notify".equals(key)) {
                 if (value) MainActivity.this.showToast("تم تفعيل تنبيه آية اليوم (٩ مساءً)");
             }
         }

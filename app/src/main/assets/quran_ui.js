@@ -20,22 +20,44 @@ window.callNative = function(method, a1, a2, a3) {
     return null;
 };
 
+/**
+ * جراحة: التأكد من تحميل home.html كشاشة رئيسية فور إغلاق الترحيب
+ */
 window.closeWelcomeScreen = function() {
     var splash = document.getElementById('splash-screen');
     if (window.AndroidBridge && window.AndroidBridge.stopSplashAudio) window.AndroidBridge.stopSplashAudio();
     if (splash) {
         splash.style.opacity = '0';
-        setTimeout(function() { splash.style.display = 'none'; }, 700);
+        setTimeout(function() {
+            splash.style.display = 'none';
+            // تعليق جراحي: نضمن تحميل الصفحة الرئيسية إذا لم تكن محملة بالفعل
+            if (!document.getElementById('page-loader-frame').src.includes('home.html')) {
+                window.loadPage('home');
+            }
+        }, 700);
         if (window.AndroidBridge && window.AndroidBridge.vibrate) window.AndroidBridge.vibrate(30);
     }
 };
 
+/**
+ * تعليق جراحي: تحديث محرك التنقل لضمان استجابة كافة أيقونات الشاشة الرئيسية (8 أيقونات)
+ */
 window.loadPage = function(page, params) {
     var frame = document.getElementById('page-loader-frame');
     if (!frame) return;
-    var pageName = (page === 'index') ? 'surah_list' : page;
-    var url = pageName + ".html?v=" + new Date().getTime();
-    if (params) { for (var key in params) { url += "&" + key + "=" + params[key]; } }
+
+    var pageName = page;
+    if (page === 'index') pageName = 'surah_list';
+
+    var fileName = pageName.endsWith('.html') ? pageName : pageName + ".html";
+    var url = fileName + "?v=" + new Date().getTime();
+
+    if (params) {
+        for (var key in params) {
+            url += "&" + key + "=" + encodeURIComponent(params[key]);
+        }
+    }
+
     frame.src = url;
 
     var nav = document.getElementById('global-nav');
@@ -47,10 +69,21 @@ window.loadPage = function(page, params) {
     if (activeNav) activeNav.classList.add('active');
 };
 
+/**
+ * جراحة: تحسين وظيفة الرجوع لإرجاع قيمة صح/خطأ لتمكين زر الرجوع في أندرويد من معرفة هل تم التراجع أم الخروج
+ */
 window.goBack = function() {
     var frame = document.getElementById('page-loader-frame');
-    if (frame && frame.contentWindow && typeof frame.contentWindow.goBack === 'function') frame.contentWindow.goBack();
-    else window.history.back();
+    if (frame && frame.contentWindow && typeof frame.contentWindow.goBack === 'function') {
+        frame.contentWindow.goBack();
+        return true;
+    }
+    var src = frame ? frame.src : '';
+    if (src && src.indexOf('home.html') === -1) {
+        window.loadPage('home');
+        return true;
+    }
+    return false;
 };
 
 window.onload = function() {
@@ -58,15 +91,10 @@ window.onload = function() {
     window.loadPage(urlParams.get('page') || 'home');
 };
 
-/**
- * تعليق جراحي: تحسين الإرسال ليكون لحظياً ومباشراً (Instant Dispatch)
- * تم إلغاء التأخير الزمني لضمان التناغم المطلق مع نبض النظام الأصلي (Native Pulse).
- */
 function dispatchToFrame(fn) {
     var frame = document.getElementById('page-loader-frame');
     if (frame && frame.contentWindow) {
         var args = Array.prototype.slice.call(arguments, 1);
-        // تنفيذ فوري لضمان اللحاق بصوت الشيخ
         if (typeof frame.contentWindow[fn] === 'function') {
             frame.contentWindow[fn].apply(frame.contentWindow, args);
         }

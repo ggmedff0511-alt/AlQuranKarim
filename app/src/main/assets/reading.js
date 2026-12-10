@@ -1,6 +1,7 @@
 /**
- * نسخة التناغم المطلق (v26.0) - المصحف الكوني
- * تم التحديث لدعم المزامنة الدقيقة عبر الطوابع الزمنية (High-Precision Timestamps).
+ * نسخة التناغم المطلق (v34.0) - المصحف الكوني
+ * جراحة برمجية: إصلاح مشكلة "التظليل لا يتبع الشيخ" من خلال منطق إعادة المحاولة الذكي.
+ * تم الاعتماد كلياً على نبض النظام (Native Pulse) لضمان الدقة ومنع الارتعاش البصري.
  */
 
 window.AudioStatus = 'PAUSED';
@@ -8,7 +9,6 @@ window._lastProcessedKey = null;
 window.followAudio = true;
 window._lastClickTime = 0;
 window._lastClickKey = null;
-window.currentTimestamps = null;
 
 window.onload = function() {
     var urlParams = new URLSearchParams(window.location.search);
@@ -23,30 +23,14 @@ window.onload = function() {
         renderSurahContents(window.currentId, false);
     }
 
-    // جراحة: طلب الطوابع الزمنية فوراً لضمان دقة التظليل في نمط السورة الكاملة
-    var reciterId = localStorage.getItem('q_rec') || "Maher_AlMuaiqly_64kbps";
-    window.callNative('fetchTimestamps', window.currentId, reciterId, 'onTimestampsReceived');
-
     window.callNative('requestAudioStatus');
     window.callNative('getDownloadedSurahs');
     initTafsirDrag();
 };
 
 /**
- * دالة استقبال الطوابع الزمنية من النظام
- */
-window.onTimestampsReceived = function(b64) {
-    try {
-        var json = window.decodeSafeData(b64);
-        window.currentTimestamps = JSON.parse(json);
-        console.log("Timestamps loaded for surah " + window.currentId);
-    } catch(e) {
-        console.error("Error parsing timestamps", e);
-    }
-};
-
-/**
- * دالة استقبال تحديثات الصوت - الربط الجراحي مع نبض النظام (Native Pulse Bridge)
+ * دالة استقبال تحديثات الصوت - الربط الجراحي المباشر مع نبض النظام
+ * فحص شاشة القراءة: يتم استقبال رقم الآية الدقيق من AudioService وملاحقته فوراً
  */
 window.onAudioUpdate = function(status, surah, ayah, repeat, reciterName, progress) {
     window.AudioStatus = status;
@@ -59,54 +43,66 @@ window.onAudioUpdate = function(status, surah, ayah, repeat, reciterName, progre
             window.followAudio = true;
         }
 
-        if (document.getElementById('mushaf-surah-title') && window.surahNames) {
-            document.getElementById('mushaf-surah-title').innerText = "سورة " + window.surahNames[sInt];
-        }
-        if (document.getElementById('mushaf-reciter-name') && reciterName) {
-            document.getElementById('mushaf-reciter-name').innerText = "بصوت " + reciterName;
-        }
-
         if (sInt !== window.currentId) {
             window.currentId = sInt;
             window.currentAyah = aInt;
             window._lastProcessedKey = null;
-            // طلب طوابع السورة الجديدة
-            var reciterId = localStorage.getItem('q_rec') || "Maher_AlMuaiqly_64kbps";
-            window.callNative('fetchTimestamps', sInt, reciterId, 'onTimestampsReceived');
-            if (typeof renderSurahContents === 'function') renderSurahContents(sInt, false);
+            if (typeof renderSurahContents === 'function') {
+                renderSurahContents(sInt, false);
+            }
         } else {
             window.currentAyah = aInt;
-            // التظليل اللحظي (الدقة العالية مفعلة الآن من جانب الأندرويد)
-            window.highlightAyah(key, window.followAudio);
-            window._lastProcessedKey = key;
+        }
+
+        // جراحة دقيقة لضمان تحرك التظليل والتمرير بسلاسة مع القارئ عند تغير الآية
+        var el = document.getElementById('v-' + key);
+        if (el) {
+            var shouldScroll = window.followAudio && (key !== window._lastProcessedKey);
+            var success = window.highlightAyah(key, shouldScroll);
+            if (success) {
+                window._lastProcessedKey = key;
+            }
+        } else {
+            // إذا تأخر تحميل النص أو لم يتم رسم الآية بعد، نعيد تعيين المفتاح ليتم التظليل فور اكتمال الرسم
+            window._lastProcessedKey = null;
         }
     }
     updatePlayerUI(status, repeat, reciterName);
 };
 
+/**
+ * جراحة: تحسين محرك التظليل والتمرير التلقائي لاتباع تلاوة الشيخ بدقة لحظية
+ * جعل الآية في الثلث العلوي من الشاشة لضمان راحة عين القارئ أثناء تتبع الشيخ
+ */
 window.highlightAyah = function(key, shouldScroll) {
     var el = document.getElementById('v-' + key);
     var viewport = document.querySelector('.mushaf-viewport');
 
-    if(el && viewport) {
+    if (el && viewport) {
+        // تحديث الحالة البصرية وإزالة التظليل عن الآيات السابقة
+        var actives = document.querySelectorAll('.verse-item.active');
+        for (var i = 0; i < actives.length; i++) {
+            if (actives[i] !== el) {
+                actives[i].classList.remove('active');
+            }
+        }
+
         if (!el.classList.contains('active')) {
-            var actives = document.querySelectorAll('.verse-item.active');
-            for (var i = 0; i < actives.length; i++) actives[i].classList.remove('active');
             el.classList.add('active');
         }
 
         if (shouldScroll) {
             var viewportRect = viewport.getBoundingClientRect();
             var elRect = el.getBoundingClientRect();
-            var relativeTop = elRect.top - viewportRect.top;
-            var targetScroll = viewport.scrollTop + relativeTop - (viewport.clientHeight / 2) + (elRect.height / 2);
 
-            if (Math.abs(viewport.scrollTop - targetScroll) > 5) {
-                viewport.scrollTo({
-                    top: targetScroll,
-                    behavior: 'smooth'
-                });
-            }
+            // جراحة: وضع الآية في موقع قراءة مريح (الثلث العلوي)
+            var relativeTop = elRect.top - viewportRect.top;
+            var targetScroll = viewport.scrollTop + relativeTop - (viewport.clientHeight * 0.3);
+
+            viewport.scrollTo({
+                top: targetScroll,
+                behavior: 'smooth'
+            });
         }
         return true;
     }
@@ -174,12 +170,13 @@ window.toggleUI = function() {
 window.toggleBookmark = function() {
     var icon = document.getElementById('bookmark-icon');
     if (icon) {
+        var surah = window.currentId, ayah = window.currentAyah;
         if (icon.innerText === 'star') {
             icon.innerText = 'star_outline';
-            window.callNative('removeBookmark', window.currentId, window.currentAyah);
+            window.callNative('removeBookmark', surah, ayah);
         } else {
             icon.innerText = 'star';
-            window.callNative('addBookmark', window.currentId, window.currentAyah);
+            window.callNative('addBookmark', surah, ayah);
         }
     }
 };
@@ -238,22 +235,3 @@ function initTafsirDrag() {
         else sheet.style.height = '60vh';
     });
 }
-
-window.downloadCurrentSurah = function() {
-    var reciterId = localStorage.getItem('q_rec') || "Maher_AlMuaiqly_64kbps";
-    var surahName = window.surahNames[window.currentId] || "السورة";
-    window.callNative('downloadSurah', window.currentId, reciterId);
-    window.callNative('showToast', 'بدء تحميل ' + surahName);
-};
-
-window.onDownloadedSurahsReceived = function(b64) {
-    try {
-        var json = window.decodeSafeData(b64);
-        var downloadedIds = JSON.parse(json);
-        var btn = document.getElementById('download-surah-btn');
-        if (btn && downloadedIds.indexOf(window.currentId) !== -1) {
-            var icon = btn.querySelector('.material-symbols-rounded');
-            if (icon) { icon.innerText = 'check_circle'; btn.style.color = 'var(--gold-main)'; }
-        }
-    } catch(e) { console.error("Error updating download icon", e); }
-};
