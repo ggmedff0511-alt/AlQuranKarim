@@ -22,12 +22,25 @@ window.downloadBook = function(bookId, event) {
         'forty_hadith': 'ara-nawawi'
     };
     const dbId = idMap[bookId] || bookId;
+    const bridge = window.AndroidBridge || window.Android;
 
-    if (window.AndroidBridge && window.AndroidBridge.downloadHadithBook) {
-        window.AndroidBridge.downloadHadithBook(dbId);
-        window.AndroidBridge.showToast("جاري بدء التحميل...");
+    // تعليق جراحي: تفعيل أيقونة التحميل عند النقر واستدعاء الجسر الرقمي وتحديث الواجهة فوراً بمؤشر التحميل
+    if (bridge && typeof bridge.downloadHadithBook === 'function') {
+        bridge.downloadHadithBook(dbId);
+        if (typeof bridge.showToast === 'function') {
+            bridge.showToast("جاري بدء التحميل...");
+        }
     }
-    window.checkDownloads();
+
+    // تعليق جراحي: تحديث حالة الكارت مباشرة لإظهار مؤشر الدوران فور الضغط على الزر
+    const wrapEl = document.getElementById('card-' + bookId);
+    const statusEl = document.getElementById('status-' + bookId);
+    const actionsEl = document.getElementById('actions-' + bookId);
+    if (wrapEl) wrapEl.classList.remove('is-ready');
+    if (statusEl) statusEl.innerText = "جاري التحميل والمزامنة...";
+    if (actionsEl) actionsEl.innerHTML = `<div class="spinner"></div>`;
+
+    setTimeout(window.checkDownloads, 1000);
 };
 
 window.checkDownloads = function() {
@@ -40,6 +53,7 @@ window.checkDownloads = function() {
         'riyadh_salihin': 'ara-riyadussalihin',
         'forty_hadith': 'ara-nawawi'
     };
+    const bridge = window.AndroidBridge || window.Android;
 
     books.forEach(id => {
         const dbId = idMap[id] || id;
@@ -50,9 +64,14 @@ window.checkDownloads = function() {
         let isDownloaded = false;
         let isDownloading = false;
 
-        if (window.AndroidBridge) {
-            isDownloaded = window.AndroidBridge.isBookDownloaded(dbId);
-            isDownloading = window.AndroidBridge.isBookDownloading(dbId);
+        // تعليق جراحي: الاستعلام الآمن عبر الجسر لمنع رمي TypeError في حال عدم كمال النواة
+        if (bridge) {
+            if (typeof bridge.isBookDownloaded === 'function') {
+                isDownloaded = bridge.isBookDownloaded(dbId);
+            }
+            if (typeof bridge.isBookDownloading === 'function') {
+                isDownloading = bridge.isBookDownloading(dbId);
+            }
         }
 
         if (isDownloading) {
@@ -81,27 +100,35 @@ window.openBook = function(bookId) {
     const dbId = idMap[bookId] || bookId;
     const bookTitle = document.querySelector(`#card-${bookId} .b-name`).innerText;
 
-    if (window.AndroidBridge && window.AndroidBridge.isBookDownloaded(dbId)) {
-        window.AndroidBridge.openHadithBookNative(dbId, bookTitle);
-    } else if (window.AndroidBridge.isBookDownloading && window.AndroidBridge.isBookDownloading(dbId)) {
-        window.AndroidBridge.showToast("يرجى الانتظار حتى اكتمال التحميل");
+    if (window.AndroidBridge && typeof window.AndroidBridge.isBookDownloaded === 'function' && window.AndroidBridge.isBookDownloaded(dbId)) {
+        if (typeof window.AndroidBridge.openHadithBookNative === 'function') {
+            window.AndroidBridge.openHadithBookNative(dbId, bookTitle);
+        }
+    } else if (window.AndroidBridge && typeof window.AndroidBridge.isBookDownloading === 'function' && window.AndroidBridge.isBookDownloading(dbId)) {
+        if (typeof window.AndroidBridge.showToast === 'function') {
+            window.AndroidBridge.showToast("يرجى الانتظار حتى اكتمال التحميل");
+        }
     } else {
-        window.AndroidBridge.showToast("يرجى تحميل الكتاب أولاً");
+        if (window.AndroidBridge && typeof window.AndroidBridge.showToast === 'function') {
+            window.AndroidBridge.showToast("يرجى تحميل الكتاب أولاً");
+        }
     }
 };
 
 window.deleteBook = function(bookId) {
     const idMap = { 'sahih_bukhari': 'ara-bukhari', 'sahih_muslim': 'ara-muslim', 'sunan_abi_dawood': 'ara-abudawud', 'jamia_tirmidhi': 'ara-tirmidhi', 'riyadh_salihin': 'ara-riyadussalihin', 'forty_hadith': 'ara-nawawi' };
     const dbId = idMap[bookId] || bookId;
-    if (window.AndroidBridge && window.AndroidBridge.deleteHadithBook) {
+    if (window.AndroidBridge && typeof window.AndroidBridge.deleteHadithBook === 'function') {
         window.AndroidBridge.deleteHadithBook(dbId);
-        window.AndroidBridge.showToast("تم حذف الكتاب");
+        if (typeof window.AndroidBridge.showToast === 'function') {
+            window.AndroidBridge.showToast("تم حذف الكتاب");
+        }
     }
     setTimeout(window.checkDownloads, 500);
 };
 
 window.updateStats = function() {
-    if (window.AndroidBridge && window.AndroidBridge.getTotalDownloadedHadiths) {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getTotalDownloadedHadiths === 'function') {
         const count = window.AndroidBridge.getTotalDownloadedHadiths();
         const el = document.getElementById('total-hadiths-count');
         if (el) el.innerText = count.toLocaleString('ar-EG') + " حديث نبوي";

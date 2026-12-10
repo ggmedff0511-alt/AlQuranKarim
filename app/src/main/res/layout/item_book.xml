@@ -47,13 +47,14 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp">
 
-            <!-- الحالة 1: زر التحميل -->
-            <ImageButton
+            <!-- تعليق جراحي: استخدام AppCompatImageButton وتعيين android:tint لضمان إظهار أيقونة التحميل بشكل واضح بدون اختفاء -->
+            <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnDownload"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@android:drawable/stat_sys_download"
+                android:tint="@color/gold_glow"
                 app:tint="@color/gold_glow"
                 android:visibility="visible" />
 
