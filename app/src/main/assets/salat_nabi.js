@@ -34,6 +34,18 @@ function checkStreakOnLoad() {
 }
 
 function loadPersistentData() {
+    // تعليق جراحي: مزامنة إعدادات التذكير بالصلاة على النبي مباشرة مع SharedPreferences في أندرويد
+    const bridge = window.AndroidBridge || window.Android;
+    if (bridge && typeof bridge.getSettingBoolean === 'function') {
+        const isEnabled = bridge.getSettingBoolean('salat_nabi_notify', false);
+        localStorage.setItem('salat_nabi_notify', isEnabled);
+    }
+    if (bridge && typeof bridge.getSetting === 'function') {
+        const sound = bridge.getSetting('salat_nabi_sound', 'salli_ala_mohammad');
+        const interval = bridge.getSetting('salat_nabi_interval', '15');
+        localStorage.setItem('salat_nabi_sound', sound);
+        localStorage.setItem('salat_nabi_interval', interval);
+    }
     salatNabiCount = parseInt(localStorage.getItem('q_sn_count') || 0);
     goal = parseInt(localStorage.getItem('sn_goal')) || 500;
 }
@@ -57,6 +69,12 @@ function updateStreakLogic() {
         localStorage.setItem('sn_streak', streak);
         localStorage.setItem('sn_last_streak_date', today);
     }
+}
+
+function getSoundNameById(id) {
+    if (id === 'salat_maher') return "الشيخ ماهر المعيقلي";
+    if (id === 'in_allah_yasser') return "الشيخ ياسر الدوسري";
+    return "صل على محمد";
 }
 
 window.updateUI = function() {
@@ -87,7 +105,8 @@ window.updateUI = function() {
         statusText.className = "sn-rem-item-val " + (isEnabled ? "status-active" : "status-inactive");
     }
 
-    const currentSoundName = localStorage.getItem('salat_nabi_sound_name') || "صل على محمد";
+    const currentSoundId = localStorage.getItem('salat_nabi_sound') || "salli_ala_mohammad";
+    const currentSoundName = getSoundNameById(currentSoundId);
     const soundNameEl = document.getElementById('current-sound-name');
     const footerSoundNameEl = document.getElementById('footer-sound-name');
     if (soundNameEl) soundNameEl.innerHTML = `${currentSoundName} <span class="material-symbols-rounded" style="font-size:16px !important; margin-right:4px;">equalizer</span>`;

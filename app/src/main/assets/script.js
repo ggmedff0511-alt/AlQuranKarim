@@ -9,7 +9,6 @@ var getQueryParam = function(name) {
 };
 
 window.currentId = parseInt(getQueryParam('surah')) || 0;
-// تفعيل المتابعة تلقائياً إذا كان هناك صوت يعمل في الخلفية
 window.followAudio = true;
 window.currentAyah = 1;
 window.isFetching = false;
@@ -22,20 +21,19 @@ window.toArDigits = function(n) {
 
 /**
  * تعليق جراحي: تحسين آلية التواصل مع النظام (Native)
- * لضمان وصول الردود (Callbacks) حتى لو كانت الصفحة داخل iframe.
+ * ضمان تسجيل الـ callback في النافذة الرئيسية ليتمكن الـ WebView من مناداته
  */
 window.callNative = function(method, a1, a2, a3, a4) {
     var bridge = window.AndroidBridge || (window.parent && window.parent.AndroidBridge);
     if (!bridge || typeof bridge[method] === 'undefined') return null;
 
-    // إذا كان هناك callback، نضمن أنه متاح عالمياً للوصول إليه من Java
-    if (method === 'getReciters' && a1) {
-        window.onRecitersLoaded = window.onRecitersLoaded || function(data) {
-             var frame = document.querySelector('iframe');
-             if(frame && frame.contentWindow && frame.contentWindow.onRecitersLoaded) {
-                 frame.contentWindow.onRecitersLoaded(data);
-             }
-        };
+    // جراحة: إذا كان هناك callback في الوسيط الثاني أو الثالث، نرفعه للنافذة الأب لضمان وصول الرد
+    var callback = null;
+    if (typeof a1 === 'string' && a1.toLowerCase().includes('on')) callback = a1;
+    if (typeof a2 === 'string' && a2.toLowerCase().includes('on')) callback = a2;
+
+    if (callback && window !== window.top) {
+        window.top[callback] = function(data) { window[callback](data); };
     }
 
     if (typeof a4 !== 'undefined') return bridge[method](a1, a2, a3, a4);
@@ -51,14 +49,9 @@ window.callNative = function(method, a1, a2, a3, a4) {
 window.decodeSafeData = function(b64) {
     if (!b64) return "";
     try {
-        // فك التشفير باستخدام decodeURIComponent و escape لمعالجة الـ UTF-8 بشكل صحيح
         return decodeURIComponent(escape(atob(b64.trim())));
     } catch(e) {
-        try {
-            return atob(b64.trim());
-        } catch(e2) {
-            return b64;
-        }
+        try { return atob(b64.trim()); } catch(e2) { return b64; }
     }
 };
 
@@ -66,7 +59,6 @@ window.surahNames = ["", "الفاتحة", "البقرة", "آل عمران", "�
 
 window.renderSurahContents = function(id, isManual) {
     var surahId = parseInt(id); if (isNaN(surahId) || surahId < 1) return;
-    // إذا دخل المستخدم يدوياً، لا نقطع المتابعة إذا كان الصوت يعمل
     window.currentId = surahId; window.isFetching = true;
     if(document.getElementById('mushaf-surah-title')) document.getElementById('mushaf-surah-title').innerText = "سورة " + window.surahNames[surahId];
     var url = API_URL + "/quran/verses/uthmani?chapter_number=" + surahId;
@@ -93,30 +85,4 @@ function displayVerses(verses) {
         }
     }
     container.innerHTML = html;
-    // تظليل فوري عند التحميل
-    setTimeout(function() {
-        if(typeof window.highlightAyah === 'function') {
-            window.highlightAyah(window.currentId + ":" + window.currentAyah, true);
-        }
-    }, 150);
 }
-
-/**
- * جراحة: تم تعطيل دالة highlightAyah و onAudioUpdate من المحرك الأساسي
- * لمنع التعارض مع شاشة القراءة المتطورة (reading.js) التي تتولى الآن مسؤولية المتابعة.
- */
-// window.highlightAyah = function(key, forceScroll) { ... }
-// window.onAudioUpdate = function(status, surah, ayah, repeat, reciterName) { ... }
-
-window.syncAyah = function(s, a) {
-    var sInt = parseInt(s); var aInt = parseInt(a);
-    if (sInt < 1) return;
-    if (sInt !== window.currentId) {
-        window.currentId = sInt; window.currentAyah = aInt;
-        window.renderSurahContents(sInt, false); return;
-    }
-    window.currentAyah = aInt;
-    if(typeof window.highlightAyah === 'function') {
-        window.highlightAyah(sInt + ":" + aInt, true);
-    }
-};

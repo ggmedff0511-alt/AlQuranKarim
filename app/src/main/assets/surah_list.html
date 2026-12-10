@@ -66,8 +66,14 @@
             if (allSurahs.length > 0) {
                 renderSurahs(allSurahs);
                 if (window.parent && window.parent.callNative) {
-                    window.parent.callNative('getDownloadedSurahs');
                     window.parent.callNative('getLastRead');
+                    // جراحة: جلب السور المحملة فوراً عند تهيئة الفهرس لتحديث الأيقونات بدقة
+                    if (window.parent.AndroidBridge && typeof window.parent.AndroidBridge.getDownloadedSurahs === 'function') {
+                        const b64 = window.parent.AndroidBridge.getDownloadedSurahs();
+                        if (b64) window.onDownloadedSurahsReceived(b64);
+                    } else {
+                        window.parent.callNative('getDownloadedSurahs');
+                    }
                 }
             } else {
                 setTimeout(initSurahList, 500);
@@ -126,7 +132,7 @@
         }
 
         /**
-         * تعليق جراحي: تحسين وظيفة التحميل لتغيير الأيقونة فوراً إلى وضع "جاري التحميل"
+         * تعليق جراحي: تحسين وظيفة التحميل لتغيير الأيقونة فوراً إلى وضع "جاري التحميل" مع متابعة الحالة
          */
         function downloadSurah(id, name) {
             const icon = document.getElementById('download-' + id);
@@ -135,8 +141,49 @@
                 icon.classList.add('rotating');
             }
             if (window.parent && window.parent.callNative) {
-                window.parent.callNative('downloadSurah', id, 'Maher_AlMuaiqly_64kbps');
+                const reciter = (window.parent.localStorage && window.parent.localStorage.getItem('q_rec')) || 'Maher_AlMuaiqly_64kbps';
+                window.parent.callNative('downloadSurah', id, reciter);
                 window.parent.callNative('showToast', 'بدء تحميل سورة ' + name);
+
+                // التحقق الدوري من انتهاء التحميل وتحديث الأيقونة إلى سلة الحذف (delete)
+                const checkInterval = setInterval(function() {
+                    if (window.parent && window.parent.AndroidBridge && typeof window.parent.AndroidBridge.getDownloadedSurahs === 'function') {
+                        const b64 = window.parent.AndroidBridge.getDownloadedSurahs();
+                        if (b64) {
+                            const json = window.parent.decodeSafeData ? window.parent.decodeSafeData(b64) : atob(b64);
+                            const downloadedIds = JSON.parse(json);
+                            if (downloadedIds.includes(id)) {
+                                clearInterval(checkInterval);
+                                window.onDownloadedSurahsReceived(b64);
+                            }
+                        }
+                    }
+                }, 1000);
+            }
+        }
+
+        /**
+         * تعليق جراحي: حذف السورة المحملة من الفهرس وإظهار أيقونة التحميل مجدداً
+         */
+        function deleteSurah(id, name) {
+            if (confirm("هل أنت متأكد من حذف سورة " + name + "؟")) {
+                const icon = document.getElementById('download-' + id);
+                if (icon) {
+                    icon.innerText = 'sync';
+                    icon.classList.add('rotating');
+                }
+                if (window.parent && window.parent.callNative) {
+                    window.parent.callNative('deleteSurah', id);
+                    window.parent.callNative('showToast', 'تم حذف سورة ' + name);
+                    setTimeout(function() {
+                        if (window.parent.AndroidBridge && typeof window.parent.AndroidBridge.getDownloadedSurahs === 'function') {
+                            const b64 = window.parent.AndroidBridge.getDownloadedSurahs();
+                            if (b64) window.onDownloadedSurahsReceived(b64);
+                        } else {
+                            window.parent.callNative('getDownloadedSurahs');
+                        }
+                    }, 600);
+                }
             }
         }
 
@@ -144,19 +191,27 @@
             try {
                 const json = window.parent.decodeSafeData ? window.parent.decodeSafeData(b64) : atob(b64);
                 const downloadedIds = JSON.parse(json);
-                // أولاً: تصفير أيقونات التحميل لضمان دقة العرض عند الحذف أو التغيير
+                // أولاً: تصفير جميع الأيقونات إلى وضع "غير محمل" (download_for_offline)
                 const allIcons = document.querySelectorAll('.download-icon');
                 allIcons.forEach(icon => {
                     icon.classList.remove('downloaded');
                     icon.classList.remove('rotating');
                     icon.innerText = 'download_for_offline';
+                    const surahId = icon.id.replace('download-', '');
+                    const s = allSurahs.find(x => x.id == surahId);
+                    const sName = s ? s.name : '';
+                    icon.setAttribute('onclick', `event.stopPropagation(); downloadSurah(${surahId}, '${sName}')`);
                 });
 
+                // ثانياً: تحديث الأيقونات المحملة لتصبح علامة سلة الحذف (delete)
                 downloadedIds.forEach(id => {
                     const icon = document.getElementById('download-' + id);
                     if (icon) {
                         icon.classList.add('downloaded');
-                        icon.innerText = 'check_circle';
+                        icon.innerText = 'delete';
+                        const s = allSurahs.find(x => x.id == id);
+                        const sName = s ? s.name : '';
+                        icon.setAttribute('onclick', `event.stopPropagation(); deleteSurah(${id}, '${sName}')`);
                     }
                 });
             } catch(e) {}
