@@ -32,9 +32,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * AudioService: نسخة الإصلاح الشامل للمزامنة والتكرار
- * تم إضافة محرك المزامنة الدقيقة باستخدام الطوابع الزمنية (Timestamps)
- * لضمان تتبع الآيات بدقة بكسلية في نمط السورة الكاملة.
+ * AudioService: نسخة التناغم المطلق (v30.0)
+ * جراحة برمجية: تم تحسين محرك تتبع صوت الشيخ (Sheikh Tracking Engine)
+ * لضمان مزامنة التظليل بدقة بكسلية مع القراءة اللحظية.
  */
 public class AudioService extends Service implements AudioManager.OnAudioFocusChangeListener {
     private static final String TAG = "AudioService";
@@ -63,9 +63,10 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         @Override
         public void run() {
             if (mPlayer != null && mPlayer.isPlaying()) {
+                // جراحة: تحديث نبض النظام كل 100ms لضمان ملاحقة صوت الشيخ فورياً
                 if ("surah".equals(currentReciterType)) estimateAyahFromPosition();
                 else notifyUI("PLAYING");
-                progressHandler.postDelayed(this, 250);
+                progressHandler.postDelayed(this, 100);
             }
         }
     };
@@ -174,7 +175,10 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
 
     private void loadTimestampsSync(int surah, String reciter) {
         new Thread(() -> {
-            File f = new File(getFilesDir(), "ts_" + reciter + "_" + surah + ".json");
+            // جراحة: تصحيح مسار جلب الطوابع الزمنية لضمان تتبع الشيخ بدقة
+            File base = getExternalFilesDir(null);
+            if (base == null) return;
+            File f = new File(base, "quran/timestamps/" + reciter + "_" + surah + ".json");
             if (f.exists()) {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
                     StringBuilder sb = new StringBuilder();
@@ -229,9 +233,15 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         mPlayer.setOnPreparedListener(mp -> {
             if ("surah".equals(currentReciterType) && currentAyah > 1 && currentTimestamps != null) {
                 try {
-                    JSONObject ts = currentTimestamps.getJSONObject(currentAyah - 1);
-                    int pos = (int) ts.getLong("timestamp_from");
-                    mp.seekTo(pos);
+                    // جراحة: القفز للآية المحددة في نمط السورة الكاملة باستخدام التوقيت الدقيق
+                    for (int i = 0; i < currentTimestamps.length(); i++) {
+                        JSONObject ts = currentTimestamps.getJSONObject(i);
+                        String vKey = ts.optString("verse_key", "");
+                        if (vKey.endsWith(":" + currentAyah)) {
+                            mp.seekTo((int) ts.getLong("timestamp_from"));
+                            break;
+                        }
+                    }
                 } catch (Exception e) {
                     int count = AYAH_COUNTS[currentSurah];
                     int pos = (int)(((float)(currentAyah-1)/count) * mp.getDuration());
@@ -267,29 +277,34 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         File base = getExternalFilesDir(null);
         if (base == null) return null;
         String path = "surah".equals(currentReciterType) ?
-            String.format(Locale.US, "quran/audio/%s/%d/1.mp3", currentReciter, currentSurah) :
+            String.format(Locale.US, "quran/audio/%s/%d/full.mp3", currentReciter, currentSurah) :
             String.format(Locale.US, "quran/audio/%s/%d/%d.mp3", currentReciter, currentSurah, currentAyah);
         return new File(base, path);
     }
 
     /**
-     * جراحة: تحسين منطق تقدير الآية باستخدام الطوابع الزمنية (Timestamps)
-     * لضمان بقاء تظليل الآيات دقيقاً بكسلياً مع صوت الشيخ.
+     * جراحة: تحسين محرك التتبع اللحظي (Sheikh Tracking Engine)
+     * يتم استدعاء هذه الدالة كل 100ms لمقارنة توقيت الصوت مع طوابع الآيات.
      */
     private void estimateAyahFromPosition() {
-        if (mPlayer == null || mPlayer.getDuration() <= 0) return;
+        if (mPlayer == null || !mPlayer.isPlaying() || mPlayer.getDuration() <= 0) return;
         
-        int newAyah = 1;
+        int newAyah = currentAyah;
         long currentPos = mPlayer.getCurrentPosition();
 
-        if (currentTimestamps != null) {
+        if (currentTimestamps != null && currentTimestamps.length() > 0) {
             try {
                 for (int i = 0; i < currentTimestamps.length(); i++) {
                     JSONObject ts = currentTimestamps.getJSONObject(i);
                     long start = ts.getLong("timestamp_from");
                     long end = ts.getLong("timestamp_to");
                     if (currentPos >= start && currentPos <= end) {
-                        newAyah = i + 1;
+                        String vKey = ts.optString("verse_key", "");
+                        if (!vKey.isEmpty() && vKey.contains(":")) {
+                            newAyah = Integer.parseInt(vKey.split(":")[1]);
+                        } else {
+                            newAyah = i + 1;
+                        }
                         break;
                     }
                 }
@@ -307,10 +322,8 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         if (newAyah != currentAyah) { 
             currentAyah = newAyah; 
             saveLastRead();
-            notifyUI("PLAYING");
-        } else {
-            notifyUI("PLAYING");
         }
+        notifyUI("PLAYING");
     }
 
     private void switchNext() {
@@ -356,8 +369,7 @@ public class AudioService extends Service implements AudioManager.OnAudioFocusCh
         intent.putExtra("repeat", isRepeatEnabled);
         intent.putExtra("reciterName", currentReciterName);
         if (mPlayer != null && mPlayer.getDuration() > 0) {
-            float progress = (float) mPlayer.getCurrentPosition() / mPlayer.getDuration();
-            intent.putExtra("progress", progress);
+            intent.putExtra("progress", (long) mPlayer.getCurrentPosition());
         }
         sendBroadcast(intent);
     }

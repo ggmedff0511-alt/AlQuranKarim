@@ -11,8 +11,9 @@ android {
         applicationId = "com.bahnabwi.alqurankarim"
         minSdk = 24
         targetSdk = 36
-        versionCode = 26
-        versionName = "26.0"
+        // تعليق جراحي: تحديث رقم الإصدار والإصدار الكودي إلى 27 بناءً على طلب المستخدم
+        versionCode = 27
+        versionName = "27.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
