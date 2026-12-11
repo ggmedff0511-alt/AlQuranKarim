@@ -29,7 +29,7 @@ window.onload = function() {
 };
 
 /**
- * دالة استقبال تحديثات الصوت - الربط الجراحي المباشر مع نبض النظام
+ *ح دالة استقبال تحديثات الصوت - الربط الجراحي المباشر مع نبض النظام
  * فحص شاشة القراءة: يتم استقبال رقم الآية الدقيق من AudioService وملاحقته فوراً
  */
 window.onAudioUpdate = function(status, surah, ayah, repeat, reciterName, progress) {

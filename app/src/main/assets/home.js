@@ -3,16 +3,30 @@
  * فحص شاشة اقراء: تحسين استقرار الدوال ومنع الانهيار عند فقدان العناصر
  */
 
+let currentLastSurah = 1;
+let currentLastAyah = 1;
+
 window.onLastRead = function(b64) {
     try {
         if (!b64 || !window.parent || !window.parent.decodeSafeData) return;
         const data = JSON.parse(window.parent.decodeSafeData(b64));
+        currentLastSurah = data.surah || 1;
+        currentLastAyah = data.ayah || 1;
         const surahEl = document.getElementById('last-surah-name');
         const ayahEl = document.getElementById('last-ayah-info');
-        if (surahEl) surahEl.innerText = "سورة " + (window.parent.surahNames ? window.parent.surahNames[data.surah] : data.surah);
-        if (ayahEl) ayahEl.innerText = "الآية " + (window.parent.toAr ? window.parent.toAr(data.ayah) : data.ayah);
+        if (surahEl) surahEl.innerText = "سورة " + (window.parent.surahNames ? window.parent.surahNames[currentLastSurah] : currentLastSurah);
+        if (ayahEl) ayahEl.innerText = "الآية " + (window.parent.toAr ? window.parent.toAr(currentLastAyah) : currentLastAyah);
     } catch(e) { console.error("LastRead Error", e); }
 };
+
+/**
+ * تعليق جراحي: فتح آخر سورة وآية تم قراءتها فعلياً عند الضغط على كارت آخر ما قرأت
+ */
+function openLastRead() {
+    if (window.parent && window.parent.loadPage) {
+        window.parent.loadPage('reading', { surah: currentLastSurah, ayah: currentLastAyah });
+    }
+}
 
 window.onDailyAyah = function(b64) {
     try {

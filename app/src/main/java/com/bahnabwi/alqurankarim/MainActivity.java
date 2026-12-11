@@ -431,6 +431,11 @@ public class MainActivity extends AppCompatActivity implements SensorEventListen
         }
 
         @JavascriptInterface
+        public void getLastRead() {
+            getLastRead("onLastRead");
+        }
+
+        @JavascriptInterface
         public void getLastRead(String callback) {
             executorService.execute(() -> {
                 int surah = prefs.getInt("last_surah", 1);
